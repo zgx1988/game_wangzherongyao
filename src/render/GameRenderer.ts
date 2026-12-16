@@ -59,11 +59,11 @@ export class GameRenderer {
 
   private popups: FloatingPopup[] = [];
 
-  // Panoramic Free-Pan + Zoom Commander Camera State (for 240x240 Grand Canyon!)
-  public cameraTarget = new THREE.Vector3(96, 0, 144);
-  public desiredTarget = new THREE.Vector3(96, 0, 144);
-  public cameraZoom = 56; // 24 (close) .. 145 (full 240x240 panoramic!)
-  public desiredZoom = 56;
+  // Default Honor-of-Kings tactical combat height (30), smoothly zoomable 16..145!
+  public cameraTarget = new THREE.Vector3(58, 0, 182);
+  public desiredTarget = new THREE.Vector3(58, 0, 182);
+  public cameraZoom = 30; // 16 (close-up) .. 30 (default HoK combat) .. 145 (full panoramic)
+  public desiredZoom = 30;
   public followHeroId: string | null = null; // null = Free Panoramic Pan!
   public showLandmarks = true;
   public flipForRed = false;
@@ -188,19 +188,23 @@ export class GameRenderer {
   }
 
   public zoomBy(delta: number): void {
-    this.desiredZoom = Math.max(24, Math.min(148, this.desiredZoom + delta));
+    this.desiredZoom = Math.max(16, Math.min(148, this.desiredZoom + delta));
+  }
+
+  public setCombatView(): void {
+    this.desiredZoom = 30;
   }
 
   public setPanoramicOverview(): void {
     this.followHeroId = null;
     this.desiredTarget.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
-    this.desiredZoom = 128;
+    this.desiredZoom = 122;
   }
 
   public setFollowHero(heroId: string | null): void {
     this.followHeroId = heroId;
     if (heroId) {
-      this.desiredZoom = Math.min(this.desiredZoom, 38);
+      this.desiredZoom = Math.min(this.desiredZoom, 28);
     }
   }
 
@@ -295,7 +299,7 @@ export class GameRenderer {
   private ensureHeroUnderRing(hero: HeroState): THREE.Mesh {
     let ring = this.heroUnderRings.get(hero.id);
     if (!ring) {
-      const geo = new THREE.PlaneGeometry(3.5, 3.5);
+      const geo = new THREE.PlaneGeometry(4.4, 4.4);
       geo.rotateX(-Math.PI / 2);
       const col =
         hero.team === 'red'
@@ -711,7 +715,7 @@ export class GameRenderer {
     for (const hero of snap.heroes) {
       if (!hero.alive) continue;
       const lp = this.heroPosLerp.get(hero.id) || hero;
-      const p = this.project(lp.x, 4.0, lp.z);
+      const p = this.project(lp.x, 5.1, lp.z);
       if (!p.visible) continue;
 
       const isRed = hero.team === 'red';

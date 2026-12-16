@@ -121,7 +121,8 @@ export class HudController {
       <div class="hud-topright-stack">
         <div class="hud-topright-tools">
           <div id="hudFps" class="hud-pill">60 FPS</div>
-          <button id="btnPanoramic" class="hud-tool-btn" title="拉远查看峡谷全景">🔭 全景</button>
+          <button id="btnCombatView" class="hud-tool-btn" title="恢复默认王者近景视角">🎯 战斗视角</button>
+          <button id="btnPanoramic" class="hud-tool-btn" title="拉远查看 240x240 峡谷全景 (Space)">🔭 全景</button>
           <button id="btnToggleLabels" class="hud-tool-btn active" title="显示/隐藏建筑与点位代码">🏷️ 点位</button>
           <button id="btnLandmarkGuide" class="hud-tool-btn" title="查看地图全部点位代码表">🗺️ 代码表</button>
           <button id="btnOpenAiCfg" class="hud-tool-btn gold" title="配置 DeepSeek / MiniMax API Key">🧠 AI模型</button>
@@ -334,6 +335,10 @@ export class HudController {
     });
 
     // Top-right tactical tools
+    this.root.querySelector('#btnCombatView')!.addEventListener('click', () => {
+      soundEngine.playSfx('ui_click');
+      this.renderer.setCombatView();
+    });
     this.root.querySelector('#btnPanoramic')!.addEventListener('click', () => {
       soundEngine.playSfx('ui_click');
       this.renderer.setPanoramicOverview();

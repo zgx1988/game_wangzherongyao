@@ -30,8 +30,8 @@ export class HeroPreview3D {
     const w = container.clientWidth || 420;
     const h = container.clientHeight || 420;
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 60);
-    this.camera.position.set(0, 2.55, 6.2);
-    this.camera.lookAt(0, 1.55, 0);
+    this.camera.position.set(0, 3.1, 7.8);
+    this.camera.lookAt(0, 1.95, 0);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));

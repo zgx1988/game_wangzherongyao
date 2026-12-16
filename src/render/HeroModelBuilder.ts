@@ -477,8 +477,8 @@ function attachRigToModel(model: ArticulatedModel, rigName: RigName): void {
   }
 
   const { scene: rig, animations } = cloneRigInstance(gltf);
-  // Scale KayKit rigs (~2.0 units tall) to ideal MOBA heroic stature (~2.75 units)
-  rig.scale.setScalar(1.36);
+  // Scale KayKit rigs (~2.0 units tall) to bold Honor-of-Kings heroic stature (~3.6 units)
+  rig.scale.setScalar(1.78);
   decorateHeroRig(model, rig);
   model.body.add(rig);
 
