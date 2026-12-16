@@ -16,6 +16,7 @@ export class HeroPreview3D {
   private currentHeroId: HeroId | null = null;
   private rafId = 0;
   private startTime = performance.now();
+  private lastFrame = performance.now();
   private rotY = 0.25;
   private dragging = false;
   private lastX = 0;
@@ -151,14 +152,20 @@ export class HeroPreview3D {
   private loop = () => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.loop);
-    const elapsed = (performance.now() - this.startTime) * 0.001;
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.lastFrame) * 0.001);
+    this.lastFrame = now;
+    const elapsed = (now - this.startTime) * 0.001;
     if (!this.dragging) this.rotY += 0.0045;
     this.runeRing.rotation.z = -elapsed * 0.45;
     if (this.currentModel) {
       this.currentModel.root.rotation.y = this.rotY;
-      animateHeroModel(this.currentModel, 'idle', elapsed, 0, {
+      // Periodically showcase hero's signature attack animation on the turntable!
+      const showAttack = Math.floor(elapsed) % 6 === 3;
+      animateHeroModel(this.currentModel, showAttack ? 'attack' : 'idle', elapsed, 0, {
         arthurShields: this.currentHeroId === 'arthur',
         lubuEnchant: this.currentHeroId === 'lubu',
+        dt,
       });
     }
     this.renderer.render(this.scene, this.camera);

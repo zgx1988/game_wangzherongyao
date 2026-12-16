@@ -40,6 +40,9 @@ export class HudController {
   // Voice Recognition state
   private recognition: SpeechRecLike | null = null;
   private listening = false;
+  private listeningMode: 'none' | 'browser' | 'server' = 'none';
+  private voiceEnginePref: 'auto' | 'server' =
+    (localStorage.getItem('hog_voice_engine') as 'auto' | 'server') || 'auto';
   private aiBusy = false;
   private drawerOpen = false;
 
@@ -157,6 +160,9 @@ export class HudController {
               <span id="aiModelBadge" class="ai-model-badge">${aiCommander.getStatusBadge()}</span>
             </div>
             <div class="ai-drawer-head-btns">
+              <button id="aiVoiceModeBtn" class="btn-mini-ghost" title="切换语音识别引擎：自动(浏览器→Windows本机) 或 始终使用Windows本机离线语音">${
+                this.voiceEnginePref === 'server' ? '🖥️ 本机语音' : '🎙️ 自动语音'
+              }</button>
               <button id="aiDrawerCfgBtn" class="btn-mini-gold">⚙️ API设置</button>
               <button id="aiDrawerCloseBtn" class="btn-mini-ghost">收起</button>
             </div>
@@ -394,10 +400,23 @@ export class HudController {
       }
     });
 
-    // Voice recognition button
+    // Voice recognition button & engine switcher
     this.aiVoiceBtn.addEventListener('click', () => {
       soundEngine.unlock();
       this.toggleVoiceRecognition();
+    });
+    this.root.querySelector('#aiVoiceModeBtn')!.addEventListener('click', (e) => {
+      soundEngine.playSfx('ui_click');
+      this.voiceEnginePref = this.voiceEnginePref === 'auto' ? 'server' : 'auto';
+      localStorage.setItem('hog_voice_engine', this.voiceEnginePref);
+      (e.currentTarget as HTMLElement).textContent =
+        this.voiceEnginePref === 'server' ? '🖥️ 本机语音' : '🎙️ 自动语音';
+      this.appendAiLog(
+        'sys',
+        this.voiceEnginePref === 'server'
+          ? '已切换为 <strong>Windows 本机中文语音识别</strong>（无需浏览器麦克风权限、无需翻墙）。'
+          : '已切换为 <strong>自动语音模式</strong>（优先浏览器语音，失败时自动切换本机语音）。'
+      );
     });
 
     // Audio & Quality settings
@@ -426,16 +445,90 @@ export class HudController {
     }
   }
 
-  private toggleVoiceRecognition(): void {
-    if (this.listening && this.recognition) {
-      this.recognition.stop();
+  private setListeningUi(active: boolean, placeholder?: string): void {
+    this.listening = active;
+    this.aiVoiceBtn.classList.toggle('listening', active);
+    this.orbBtn.classList.toggle('listening', active);
+    this.aiVoiceBtn.textContent = active ? '⏹️' : '🎙️';
+    this.aiInputEl.placeholder = active
+      ? placeholder || '🎙️ 正在聆听中文语音指令，请说话...'
+      : '输入战术指令，如：3号去打暴君 / 1号回城...';
+  }
+
+  private async runServerVoiceListen(reasonNote?: string): Promise<void> {
+    if (reasonNote) {
+      this.appendAiLog('sys', reasonNote);
+    }
+    this.listeningMode = 'server';
+    this.setListeningUi(true, '🖥️ Windows 本机语音聆听中，请直接对着麦克风说指令...');
+    try {
+      const res = await fetch('/api/stt/listen', { method: 'POST' });
+      const data = await res.json();
+      this.listeningMode = 'none';
+      this.setListeningUi(false);
+
+      if (data.ok && data.text) {
+        this.aiInputEl.value = data.text;
+        this.submitCommand(data.text);
+      } else if (data.ok && data.empty) {
+        this.appendAiLog('sys', '未听清语音内容（超时未检测到说话），请靠近麦克风重试。');
+      } else {
+        this.appendAiLog('err', `本机语音识别失败：${data.error || '请检查 Windows 麦克风是否开启'}`);
+      }
+    } catch {
+      this.listeningMode = 'none';
+      this.setListeningUi(false);
+      this.appendAiLog(
+        'err',
+        '无法连接本机语音接口。请用电脑访问 <code>http://localhost:3000</code> 并在浏览器地址栏左侧允许麦克风权限。'
+      );
+    }
+  }
+
+  private async toggleVoiceRecognition(): Promise<void> {
+    if (this.listening) {
+      if (this.listeningMode === 'browser' && this.recognition) {
+        this.recognition.stop();
+      } else if (this.listeningMode === 'server') {
+        fetch('/api/stt/stop', { method: 'POST' }).catch(() => {});
+      }
+      this.listeningMode = 'none';
+      this.setListeningUi(false);
       return;
     }
-    const SR =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      this.appendAiLog('err', '当前浏览器不支持内置语音识别（推荐使用 Edge / Chrome 浏览器），请直接打字下达指令。');
+
+    // If user explicitly prefers local Windows voice engine, use it directly!
+    if (this.voiceEnginePref === 'server') {
+      await this.runServerVoiceListen();
       return;
+    }
+
+    // Check secure context first (http://192.168.x.x is insecure and browsers always block mic with not-allowed!)
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      await this.runServerVoiceListen(
+        '⚠️ 浏览器禁止非 HTTPS 局域网地址调用麦克风（not-allowed），已自动为你切换为 <strong>Windows 本机离线语音</strong>！请直接说话：'
+      );
+      return;
+    }
+
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      await this.runServerVoiceListen('当前浏览器无内置语音 API，已自动切换为 <strong>Windows 本机离线语音</strong>！请说话：');
+      return;
+    }
+
+    // Explicitly request microphone permission first so Chrome/Edge pops up the real permission dialog!
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      } catch (permErr: any) {
+        const ename = permErr?.name || 'NotAllowedError';
+        await this.runServerVoiceListen(
+          `⚠️ 浏览器麦克风权限受限 (${ename}，可在地址栏左侧锁图标→允许麦克风)，已自动切换为 <strong>Windows 本机离线语音</strong>！请直接说话：`
+        );
+        return;
+      }
     }
 
     const rec: SpeechRecLike = new SR();
@@ -443,13 +536,12 @@ export class HudController {
     rec.continuous = false;
     rec.interimResults = true;
     this.recognition = rec;
-    this.listening = true;
-    this.aiVoiceBtn.classList.add('listening');
-    this.orbBtn.classList.add('listening');
-    this.aiVoiceBtn.textContent = '⏹️';
-    this.aiInputEl.placeholder = '🎙️ 正在聆听中文语音指令...';
+    this.listeningMode = 'browser';
+    this.setListeningUi(true, '🎙️ 浏览器语音聆听中，请说中文战术指令...');
 
     let finalTranscript = '';
+    let fellBackToServer = false;
+
     rec.onresult = (ev: any) => {
       let interim = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
@@ -461,15 +553,27 @@ export class HudController {
     };
 
     rec.onerror = (ev: any) => {
-      this.appendAiLog('err', `语音识别未成功 (${ev.error || '麦克风权限未开启'})，请检查麦克风或直接输入文字。`);
+      const code = ev?.error || 'unknown';
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') {
+        fellBackToServer = true;
+        this.listeningMode = 'none';
+        this.setListeningUi(false);
+        const why =
+          code === 'network'
+            ? 'Chrome 浏览器云端语音无法连接（需代理）'
+            : `浏览器拒绝语音权限 (${code})`;
+        this.runServerVoiceListen(`⚠️ ${why}，已自动切换为 <strong>Windows 本机离线中文语音</strong>！请直接说话：`);
+      } else if (code === 'no-speech') {
+        this.appendAiLog('sys', '未检测到说话声音，请点击 🎙️ 再试一次。');
+      } else {
+        this.appendAiLog('err', `语音识别异常 (${code})，可点击右上角「🎙️ 自动语音」切至「🖥️ 本机语音」。`);
+      }
     };
 
     rec.onend = () => {
-      this.listening = false;
-      this.aiVoiceBtn.classList.remove('listening');
-      this.orbBtn.classList.remove('listening');
-      this.aiVoiceBtn.textContent = '🎙️';
-      this.aiInputEl.placeholder = '输入战术指令，如：3号去打暴君 / 1号回城...';
+      if (fellBackToServer) return;
+      this.listeningMode = 'none';
+      this.setListeningUi(false);
       if (finalTranscript.trim()) {
         this.submitCommand(finalTranscript.trim());
       }
@@ -478,10 +582,9 @@ export class HudController {
     try {
       rec.start();
     } catch {
-      this.listening = false;
-      this.aiVoiceBtn.classList.remove('listening');
-      this.orbBtn.classList.remove('listening');
-      this.aiVoiceBtn.textContent = '🎙️';
+      this.listeningMode = 'none';
+      this.setListeningUi(false);
+      await this.runServerVoiceListen('浏览器语音启动失败，已自动切换 <strong>Windows 本机离线语音</strong>！请直接说话：');
     }
   }
 
@@ -802,7 +905,7 @@ export class HudController {
     const sig = snap.heroes
       .map(
         (h) =>
-          `${h.id}:${h.alive}:${Math.round(h.hp / 80)}:${h.level}:${h.kills}:${h.deaths}:${h.activeOrder?.id || ''}:${h.aiStatusText}:${this.renderer.followHeroId === h.id}`
+          `${h.id}:${h.alive}:${Math.round(h.hp / 80)}:${h.level}:${h.kills}:${h.deaths}:${Math.ceil(h.recallCooldown)}:${h.activeOrder?.id || ''}:${h.aiStatusText}:${this.renderer.followHeroId === h.id}`
       )
       .join('|');
     if (sig === this.lastSquadSig) return;
@@ -814,14 +917,18 @@ export class HudController {
         const col = RED_HERO_COLORS[(h.unitNumber - 1) % 3];
         const hpPct = Math.max(0, Math.min(100, (h.hp / Math.max(1, h.maxHp)) * 100));
         const focused = this.renderer.followHeroId === h.id;
+        const rcCd = Math.ceil(h.recallCooldown);
         return `
           <div class="squad-card ${focused ? 'focused' : ''} ${!h.alive ? 'dead' : ''}" data-focus="${h.id}" style="border-color:${col}">
             <div class="sq-top">
               <span class="sq-num" style="background:${col}">红${h.unitNumber}</span>
               <div class="sq-title">
-                <strong>${def.name}</strong>
+                <strong>${def.name} <em class="sq-role">${def.role}</em></strong>
                 <small>Lv.${h.level} · ${h.kills}/${h.deaths}/${h.assists} · 🪙${Math.floor(h.gold)}</small>
               </div>
+              <button class="sq-recall ${rcCd > 0 ? 'cooling' : ''}" data-recall="${h.unitNumber}" title="${
+                rcCd > 0 ? `回城冷却中，剩余 ${rcCd} 秒` : '下令立即回城补血 (45s冷却)'
+              }">${rcCd > 0 ? `⏳${rcCd}s` : '🌀回城'}</button>
               ${
                 h.activeOrder
                   ? `<button class="sq-cancel" data-cancel="${h.unitNumber}" title="取消指令恢复自主">✕</button>`
@@ -843,6 +950,19 @@ export class HudController {
       card.addEventListener('click', () => {
         const hid = (card as HTMLElement).dataset.focus!;
         this.renderer.setFollowHero(this.renderer.followHeroId === hid ? null : hid);
+      });
+    });
+    this.redSquadEl.querySelectorAll('.sq-recall').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number((btn as HTMLElement).dataset.recall);
+        const target = snap.heroes.find((h) => h.team === 'red' && h.unitNumber === idx);
+        if (target && target.recallCooldown > 0) {
+          this.pushFeed(`⏳ 红${idx} 回城冷却中（剩余 ${Math.ceil(target.recallCooldown)} 秒）`, '#fbbf24');
+          return;
+        }
+        soundEngine.playSfx('recall');
+        this.callbacks.onIssueOrders([{ heroIndex: idx, action: 'recall', targetCode: 'R-FONT', summary: '回城补血' }]);
       });
     });
     this.redSquadEl.querySelectorAll('.sq-cancel').forEach((btn) => {

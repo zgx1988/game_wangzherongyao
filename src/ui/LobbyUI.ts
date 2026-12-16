@@ -1,7 +1,7 @@
 import { LLM_PRESETS, LlmProvider, aiCommander } from '../ai/AiCommander';
 import { soundEngine } from '../audio/SoundEngine';
 import { HeroPreview3D } from '../render/HeroPreview3D';
-import { HEROES, HERO_LIST } from '../sim/heroes';
+import { HEROES, HERO_LIST, HERO_ROLES } from '../sim/heroes';
 import { ITEMS } from '../sim/items';
 import { AiDifficulty, HeroId, Team, WorldSnapshot } from '../sim/types';
 
@@ -23,9 +23,10 @@ export class LobbyUI {
   private preview3D: HeroPreview3D | null = null;
 
   public redHeroes: [HeroId, HeroId, HeroId] = ['lubu', 'daji', 'libai'];
-  public blueHeroes: [HeroId, HeroId, HeroId] = ['arthur', 'caiwenji', 'houyi'];
+  public blueHeroes: [HeroId, HeroId, HeroId] = ['zhangfei', 'zhugeliang', 'sunshangxiang'];
   public difficulty: AiDifficulty = 'normal';
   private activeSlot = 0; // 0, 1, 2 for editing Red 1/2/3 hero
+  private roleFilter: string = '全部';
   private view: 'home' | 'post_match' = 'home';
   private postSnap: WorldSnapshot | null = null;
 
@@ -118,13 +119,21 @@ export class LobbyUI {
                 .join('')}
             </div>
 
-            <div class="stage-hero-dots">
-              ${HERO_LIST.map(
-                (h) => `
-                <button class="hero-mini-chip ${h.id === previewHeroId ? 'active' : ''}" data-hid="${h.id}">
-                  <span class="dot" style="background:${h.primaryColor}"></span>${h.name}(${h.role})
-                </button>`
+            <div class="role-filter-row">
+              ${HERO_ROLES.map(
+                (r) => `<button class="role-filter-btn ${this.roleFilter === r ? 'active' : ''}" data-role="${r}">${r}${r === '全部' ? `(${HERO_LIST.length})` : ''}</button>`
               ).join('')}
+            </div>
+
+            <div class="stage-hero-dots">
+              ${HERO_LIST.filter((h) => this.roleFilter === '全部' || h.role === this.roleFilter)
+                .map(
+                  (h) => `
+                <button class="hero-mini-chip ${h.id === previewHeroId ? 'active' : ''}" data-hid="${h.id}" title="${h.title} · ${h.passiveDesc}">
+                  <span class="dot" style="background:${h.primaryColor}"></span>${h.name}<em>${h.role}</em>
+                </button>`
+                )
+                .join('')}
             </div>
           </section>
 
@@ -175,7 +184,10 @@ export class LobbyUI {
             </div>
 
             <div class="setup-card enemy-preview-card">
-              <h3>🔵 敌方蓝队纯电脑阵容（地图上方）</h3>
+              <div class="setup-card-head">
+                <h3>🔵 敌方蓝队纯电脑阵容（地图上方）</h3>
+                <button id="btnRandBlue" class="btn-mini-ghost">🎲 随机敌方3将</button>
+              </div>
               <div class="blue-preview-row">
                 ${this.blueHeroes
                   .map((hid, idx) => {
@@ -236,6 +248,23 @@ export class LobbyUI {
         this.activeSlot = Number((btn as HTMLElement).dataset.slot);
         this.renderHome();
       });
+    });
+
+    this.container.querySelectorAll('.role-filter-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        soundEngine.playSfx('ui_click');
+        persistAiForm();
+        this.roleFilter = (btn as HTMLElement).dataset.role || '全部';
+        this.renderHome();
+      });
+    });
+
+    this.container.querySelector('#btnRandBlue')?.addEventListener('click', () => {
+      soundEngine.playSfx('ui_click');
+      persistAiForm();
+      const pool = HERO_LIST.map((h) => h.id).sort(() => Math.random() - 0.5);
+      this.blueHeroes = [pool[0], pool[1], pool[2]];
+      this.renderHome();
     });
 
     this.container.querySelectorAll('.hero-mini-chip').forEach((btn) => {

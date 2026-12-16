@@ -1,6 +1,18 @@
 export type Team = 'blue' | 'red';
 export type Lane = 'top' | 'mid' | 'bot' | 'jungle';
-export type HeroId = 'arthur' | 'libai' | 'daji' | 'houyi' | 'lubu' | 'caiwenji';
+export type HeroId =
+  | 'arthur'
+  | 'libai'
+  | 'daji'
+  | 'houyi'
+  | 'lubu'
+  | 'caiwenji'
+  | 'zhangfei'
+  | 'zhaoyun'
+  | 'zhugeliang'
+  | 'sunshangxiang'
+  | 'lanling'
+  | 'guanyu';
 export type SummonerSkillId = 'flash' | 'smite' | 'heal';
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
 export type TargetPriority = 'auto' | 'minion' | 'tower';
@@ -70,7 +82,7 @@ export interface HeroDefinition {
   id: HeroId;
   name: string;
   title: string;
-  role: '战士' | '刺客' | '法师' | '射手' | '辅助';
+  role: '进攻' | '远攻' | '防卫' | '法师' | '刺客' | '辅助';
   defaultLane: Lane;
   difficulty: number;
   primaryColor: string;
@@ -166,6 +178,7 @@ export interface HeroState {
   skillCooldowns: [number, number, number];
   summonerCooldown: number;
   healSpellCooldown: number;
+  recallCooldown: number;
 
   hp: number;
   maxHp: number;
@@ -333,7 +346,12 @@ export interface ProjectileState {
     | 'daji_s2'
     | 'daji_s3'
     | 'houyi_ult'
-    | 'caiwenji_s2';
+    | 'caiwenji_s2'
+    | 'zhuge_s1'
+    | 'zhuge_ult'
+    | 'sun_s1'
+    | 'sun_ult'
+    | 'lanling_s2';
   x: number;
   z: number;
   vx: number;

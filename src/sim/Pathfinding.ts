@@ -1,9 +1,9 @@
 import { MAP_SIZE, MAP_WALLS, pointInOrientedBox } from './constants';
 import { Vec2 } from './types';
 
-const CELL = 2; // 2x2 world units per cell -> 80x80 grid (ultra-fast <0.5ms A*)
-const COLS = MAP_SIZE / CELL;
-const ROWS = MAP_SIZE / CELL;
+const CELL = 3; // 3x3 world units per cell -> 80x80 grid on 240x240 map (<0.5ms A*)
+const COLS = Math.floor(MAP_SIZE / CELL);
+const ROWS = Math.floor(MAP_SIZE / CELL);
 
 let blockedGrid: Uint8Array | null = null;
 

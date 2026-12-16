@@ -1,6 +1,7 @@
 import './style.css';
 import { soundEngine } from './audio/SoundEngine';
 import { GameRenderer } from './render/GameRenderer';
+import { preloadAllHeroRigs } from './render/HeroAssetLoader';
 import { GameSimulation, create3v3CommanderSlots } from './sim/GameSimulation';
 import { WorldSnapshot } from './sim/types';
 import { HudController } from './ui/HudController';
@@ -139,4 +140,6 @@ function startCommanderMatch(opts: CommanderMatchOptions): void {
   activeMatch.rafId = requestAnimationFrame(loop);
 }
 
+// Preload all 5 skeletal GLB hero rigs immediately on startup
+preloadAllHeroRigs();
 showLobby();

@@ -161,7 +161,7 @@ export class AiCommander {
       .filter((h) => h.team === 'red')
       .map(
         (h) =>
-          `红${h.unitNumber}(heroIndex=${h.unitNumber}, ${HEROES[h.heroId].name}/${HEROES[h.heroId].role}, Lv${h.level}, HP ${Math.round((h.hp / Math.max(1, h.maxHp)) * 100)}%, ${h.alive ? `坐标(${Math.round(h.x)},${Math.round(h.z)})` : '阵亡复活中'}, 当前状态:${h.activeOrder ? h.activeOrder.summary : h.aiStatusText})`
+          `红${h.unitNumber}(heroIndex=${h.unitNumber}, ${HEROES[h.heroId].name}/${HEROES[h.heroId].role}, Lv${h.level}, HP ${Math.round((h.hp / Math.max(1, h.maxHp)) * 100)}%, 回城:${h.recallCooldown > 0 ? `冷却${Math.ceil(h.recallCooldown)}s` : '就绪'}, ${h.alive ? `坐标(${Math.round(h.x)},${Math.round(h.z)})` : '阵亡复活中'}, 当前状态:${h.activeOrder ? h.activeOrder.summary : h.aiStatusText})`
       )
       .join('\n');
 

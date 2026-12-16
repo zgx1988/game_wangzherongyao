@@ -3,6 +3,7 @@ import {
   BLUE_FOUNTAIN,
   LANE_WAYPOINTS_BLUE,
   LANE_WAYPOINTS_RED,
+  MAP_SIZE,
   RED_CRYSTAL,
   RED_FOUNTAIN,
 } from './constants';
@@ -170,21 +171,27 @@ export function computeBotInput(bot: HeroState, ctx: BotContext): PlayerInput {
       }
 
       if (order.action === 'recall') {
-        bot.aiStatusText = '执行指令：回城补给';
-        if (dist(bot.x, bot.z, ownFountain.x, ownFountain.z) < 11) {
+        if (dist(bot.x, bot.z, ownFountain.x, ownFountain.z) < 13) {
+          bot.aiStatusText = '泉水补给恢复';
           if (hpPct > 0.92) bot.activeOrder = null;
           return input;
         }
         const threat = ctx.heroes.find(
-          (e) => e.alive && e.team !== bot.team && dist(bot.x, bot.z, e.x, e.z) < 13
+          (e) => e.alive && e.team !== bot.team && dist(bot.x, bot.z, e.x, e.z) < 14
         );
-        if (threat) {
+        // If recall is on cooldown or enemy nearby, walk safely back toward fountain!
+        if (threat || bot.recallCooldown > 0) {
+          bot.aiStatusText =
+            bot.recallCooldown > 0
+              ? `回城冷却(${Math.ceil(bot.recallCooldown)}s) 徒步返城`
+              : '脱离交战准备回城';
           const rx = ownFountain.x - bot.x;
           const rz = ownFountain.z - bot.z;
           const rLen = Math.hypot(rx, rz) || 1;
           input.moveX = rx / rLen;
           input.moveZ = rz / rLen;
         } else {
+          bot.aiStatusText = '执行指令：正在回城';
           input.recall = true;
         }
         return input;
@@ -521,7 +528,11 @@ export function computeBotInput(bot: HeroState, ctx: BotContext): PlayerInput {
     if (bot.summonerSkill === 'heal' && bot.summonerCooldown <= 0) {
       input.castSummoner = { dirX: 0, dirZ: 0 };
     }
-    if (nearbyEnemies.length === 0 && dist(bot.x, bot.z, ownFountain.x, ownFountain.z) > 26) {
+    if (
+      nearbyEnemies.length === 0 &&
+      bot.recallCooldown <= 0 &&
+      dist(bot.x, bot.z, ownFountain.x, ownFountain.z) > 32
+    ) {
       input.recall = true;
       return input;
     }
@@ -588,7 +599,7 @@ export function computeBotInput(bot: HeroState, ctx: BotContext): PlayerInput {
       .filter((m) => {
         if (!m.alive) return false;
         if (m.type === 'tyrant' || m.type === 'overlord') return bot.level >= 6 && hpPct > 0.72;
-        const ownHalf = bot.team === 'red' ? m.homeX + m.homeZ >= 150 : m.homeX + m.homeZ <= 170;
+        const ownHalf = bot.team === 'red' ? m.homeX + m.homeZ >= MAP_SIZE - 15 : m.homeX + m.homeZ <= MAP_SIZE + 15;
         return ownHalf || m.type === 'river_spirit';
       })
       .sort((a, b) => dist(bot.x, bot.z, a.x, a.z) - dist(bot.x, bot.z, b.x, b.z));

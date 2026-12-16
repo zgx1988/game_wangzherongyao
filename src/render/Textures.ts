@@ -58,32 +58,33 @@ export function createCanyonGroundTexture(): THREE.CanvasTexture {
   }
 
   // 3. River bed channel along x ≈ z (diagonal from top-left to bottom-right)
+  const sc = (v: number) => (v / 160) * MAP_SIZE;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
-  ctx.moveTo(toCanvas(16, S), toCanvas(16, S));
-  ctx.lineTo(toCanvas(144, S), toCanvas(144, S));
+  ctx.moveTo(toCanvas(sc(16), S), toCanvas(sc(16), S));
+  ctx.lineTo(toCanvas(sc(144), S), toCanvas(sc(144), S));
   ctx.strokeStyle = '#5c5a46'; // rocky shore
-  ctx.lineWidth = toCanvas(22, S);
+  ctx.lineWidth = toCanvas(sc(22), S);
   ctx.stroke();
 
   ctx.strokeStyle = '#3b6d6c'; // shallow turquoise bank
-  ctx.lineWidth = toCanvas(17.5, S);
+  ctx.lineWidth = toCanvas(sc(17.5), S);
   ctx.stroke();
 
   ctx.strokeStyle = '#1d4c5b'; // deep jade river channel
-  ctx.lineWidth = toCanvas(13.5, S);
+  ctx.lineWidth = toCanvas(sc(13.5), S);
   ctx.stroke();
 
-  // Overlord (50,50) & Tyrant (110,110) circular stone boss pits
+  // Overlord & Tyrant circular stone boss pits
   for (const pit of [
-    { x: 50, z: 50, glow: '#f59e0b' },
-    { x: 110, z: 110, glow: '#a855f7' },
+    { x: sc(50), z: sc(50), glow: '#f59e0b' },
+    { x: sc(110), z: sc(110), glow: '#a855f7' },
   ]) {
     const px = toCanvas(pit.x, S);
     const pz = toCanvas(pit.z, S);
-    const rad = toCanvas(11.5, S);
+    const rad = toCanvas(sc(11.5), S);
     const g = ctx.createRadialGradient(px, pz, rad * 0.2, px, pz, rad);
     g.addColorStop(0, '#2a3742');
     g.addColorStop(0.7, '#3f4b52');
@@ -122,22 +123,22 @@ export function createCanyonGroundTexture(): THREE.CanvasTexture {
 
     // Mossy dirt outer border
     ctx.strokeStyle = '#6c5c43';
-    ctx.lineWidth = toCanvas(14.2, S);
+    ctx.lineWidth = toCanvas(sc(14.2), S);
     ctx.stroke();
 
     // Golden-stone trim curb
     ctx.strokeStyle = '#a8926a';
-    ctx.lineWidth = toCanvas(11.4, S);
+    ctx.lineWidth = toCanvas(sc(11.4), S);
     ctx.stroke();
 
     // Warm carved sandstone road surface
     ctx.strokeStyle = '#c8b48e';
-    ctx.lineWidth = toCanvas(9.6, S);
+    ctx.lineWidth = toCanvas(sc(9.6), S);
     ctx.stroke();
 
     // Inner stone inlay highlight line
     ctx.strokeStyle = 'rgba(240, 224, 188, 0.38)';
-    ctx.lineWidth = toCanvas(2.4, S);
+    ctx.lineWidth = toCanvas(sc(2.4), S);
     ctx.setLineDash([18, 12]);
     ctx.stroke();
     ctx.restore();
@@ -250,15 +251,15 @@ export function createCanyonGroundTexture(): THREE.CanvasTexture {
   drawBasePlaza(RED_CRYSTAL, RED_FOUNTAIN, '#f43f5e', '#fbbf24', '#d1beb7');
   drawBasePlaza(BLUE_CRYSTAL, BLUE_FOUNTAIN, '#38bdf8', '#fbbf24', '#bccad6');
 
-  // Mid-lane center medallion at (80, 80)
-  const midC = toCanvas(80, S);
+  // Mid-lane center medallion
+  const midC = toCanvas(MAP_SIZE / 2, S);
   ctx.strokeStyle = 'rgba(251, 191, 36, 0.42)';
   ctx.lineWidth = 4;
   ctx.beginPath();
-  ctx.arc(midC, midC, toCanvas(7.2, S), 0, Math.PI * 2);
+  ctx.arc(midC, midC, toCanvas(sc(7.2), S), 0, Math.PI * 2);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(midC, midC, toCanvas(5.0, S), 0, Math.PI * 2);
+  ctx.arc(midC, midC, toCanvas(sc(5.0), S), 0, Math.PI * 2);
   ctx.stroke();
 
   const tex = new THREE.CanvasTexture(canvas);

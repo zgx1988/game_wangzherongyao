@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn, ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GameSimulation } from '../src/sim/GameSimulation';
@@ -17,7 +18,9 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, '..', 'dist');
+const WIN_STT_SCRIPT = path.resolve(__dirname, 'win-stt.ps1');
 const PORT = Number(process.env.PORT || 3000);
+let activeSttProc: ChildProcess | null = null;
 
 const BOT_NAMES = [
   '剑意凌霜', '寒江孤影', '长安月色', '赤壁烽火', '破晓星辰',
@@ -241,6 +244,9 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.bin': 'application/octet-stream',
 };
 
 const server = http.createServer((req, res) => {
@@ -296,6 +302,59 @@ const server = http.createServer((req, res) => {
       } catch (err) {
         res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    return;
+  }
+
+  // Native Windows Offline Chinese Speech-to-Text fallback (works even if browser blocks mic or Google!)
+  if (urlPath === '/api/stt/stop' && req.method === 'POST') {
+    if (activeSttProc) {
+      activeSttProc.kill();
+      activeSttProc = null;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify({ ok: true }));
+    return;
+  }
+
+  if (urlPath === '/api/stt/listen' && req.method === 'POST') {
+    if (process.platform !== 'win32' || !fs.existsSync(WIN_STT_SCRIPT)) {
+      res.writeHead(501, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: '当前服务端不支持 Windows 本机离线语音引擎' }));
+      return;
+    }
+    if (activeSttProc) {
+      activeSttProc.kill();
+      activeSttProc = null;
+    }
+    const proc = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', WIN_STT_SCRIPT, '-TimeoutSeconds', '7'],
+      { windowsHide: true }
+    );
+    activeSttProc = proc;
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (d) => (stdout += String(d)));
+    proc.stderr.on('data', (d) => (stderr += String(d)));
+    proc.on('close', () => {
+      if (activeSttProc === proc) activeSttProc = null;
+      const line = stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find((s) => s.startsWith('OK:') || s.startsWith('ERR:') || s === 'EMPTY');
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      if (line && line.startsWith('OK:')) {
+        const text = Buffer.from(line.slice(3), 'base64').toString('utf8');
+        res.end(JSON.stringify({ ok: true, text }));
+      } else if (line === 'EMPTY') {
+        res.end(JSON.stringify({ ok: true, text: '', empty: true }));
+      } else if (line && line.startsWith('ERR:')) {
+        const errText = Buffer.from(line.slice(4), 'base64').toString('utf8');
+        res.end(JSON.stringify({ ok: false, error: errText }));
+      } else {
+        res.end(JSON.stringify({ ok: false, error: stderr.trim() || '语音进程已取消或未检测到声音' }));
       }
     });
     return;

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { MAP_LANDMARKS, MAP_SIZE, RED_HERO_COLORS } from '../sim/constants';
 import { HEROES } from '../sim/heroes';
 import { GameEvent, HeroState, Team, WorldSnapshot } from '../sim/types';
@@ -8,6 +12,7 @@ import {
   buildHeroModel,
   buildMinionModel,
   buildMonsterModel,
+  triggerHeroHitFlash,
 } from './HeroModelBuilder';
 import { MapBuilder } from './MapBuilder';
 import { createRuneRingTexture } from './Textures';
@@ -34,6 +39,8 @@ interface RouteVisual {
 export class GameRenderer {
   private container: HTMLElement;
   public renderer: THREE.WebGLRenderer;
+  private composer: EffectComposer;
+  private bloomPass: UnrealBloomPass;
   public scene: THREE.Scene;
   public camera: THREE.PerspectiveCamera;
   private overlayCanvas: HTMLCanvasElement;
@@ -52,11 +59,11 @@ export class GameRenderer {
 
   private popups: FloatingPopup[] = [];
 
-  // Panoramic Free-Pan + Zoom Commander Camera State
-  public cameraTarget = new THREE.Vector3(64, 0, 96);
-  public desiredTarget = new THREE.Vector3(64, 0, 96);
-  public cameraZoom = 44; // 24 (close) .. 86 (full panoramic!)
-  public desiredZoom = 44;
+  // Panoramic Free-Pan + Zoom Commander Camera State (for 240x240 Grand Canyon!)
+  public cameraTarget = new THREE.Vector3(96, 0, 144);
+  public desiredTarget = new THREE.Vector3(96, 0, 144);
+  public cameraZoom = 56; // 24 (close) .. 145 (full 240x240 panoramic!)
+  public desiredZoom = 56;
   public followHeroId: string | null = null; // null = Free Panoramic Pan!
   public showLandmarks = true;
   public flipForRed = false;
@@ -75,9 +82,9 @@ export class GameRenderer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0c1b29);
-    this.scene.fog = new THREE.FogExp2(0x112536, 0.0028);
+    this.scene.fog = new THREE.FogExp2(0x112536, 0.0016);
 
-    this.camera = new THREE.PerspectiveCamera(44, w / h, 1, 360);
+    this.camera = new THREE.PerspectiveCamera(44, w / h, 1, 540);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -123,6 +130,13 @@ export class GameRenderer {
     this.vfx = new VfxSystem();
     this.scene.add(this.vfx.group);
 
+    // Selective UnrealBloom Post-Processing for glowing Honor-of-Kings sword arcs & spells!
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.52, 0.45, 0.85);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
+
     window.addEventListener('resize', this.onResize);
   }
 
@@ -139,6 +153,8 @@ export class GameRenderer {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+    this.bloomPass.setSize(w, h);
     this.resizeOverlay(w, h);
   };
 
@@ -172,13 +188,13 @@ export class GameRenderer {
   }
 
   public zoomBy(delta: number): void {
-    this.desiredZoom = Math.max(22, Math.min(92, this.desiredZoom + delta));
+    this.desiredZoom = Math.max(24, Math.min(148, this.desiredZoom + delta));
   }
 
   public setPanoramicOverview(): void {
     this.followHeroId = null;
-    this.desiredTarget.set(80, 0, 80);
-    this.desiredZoom = 82;
+    this.desiredTarget.set(MAP_SIZE / 2, 0, MAP_SIZE / 2);
+    this.desiredZoom = 128;
   }
 
   public setFollowHero(heroId: string | null): void {
@@ -209,6 +225,10 @@ export class GameRenderer {
     for (const ev of events) {
       this.vfx.spawnEventVfx(ev);
       if (ev.type === 'damage' && ev.x !== undefined && ev.z !== undefined && ev.value) {
+        if (ev.unitId) {
+          const hm = this.heroModels.get(ev.unitId);
+          if (hm) triggerHeroHitFlash(hm);
+        }
         const col =
           ev.damageType === 'true'
             ? '#ffffff'
@@ -422,6 +442,7 @@ export class GameRenderer {
         arthurShields: h.arthurS2Timer > 0,
         lubuEnchant: h.lubuEnchantTimer > 0,
         knockup: h.knockupTimer > 0,
+        dt,
       });
 
       const ring = this.ensureHeroUnderRing(h);
@@ -519,8 +540,12 @@ export class GameRenderer {
     this.sunLight.target.position.set(this.cameraTarget.x, 0, this.cameraTarget.z);
     this.sunLight.target.updateMatrixWorld();
 
-    // 7. Render 3D Scene
-    this.renderer.render(this.scene, this.camera);
+    // 7. Render 3D Scene (with selective UnrealBloom when High Quality is enabled!)
+    if (this.highQuality) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     // 8. Render 2D Tactical Overlay (Landmark Codes, Planned Routes, Hero Number Badges, HP Bars)
     this.renderOverlay(snap, dt);

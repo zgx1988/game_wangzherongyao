@@ -10,6 +10,8 @@ import {
   MAP_SIZE,
   MAP_WALLS,
   MONSTER_BLUEPRINTS,
+  RECALL_CHANNEL_TIME,
+  RECALL_COOLDOWN,
   RED_FOUNTAIN,
   RED_HERO_COLORS,
   TURRET_BLUEPRINTS,
@@ -237,6 +239,7 @@ export class GameSimulation {
         skillCooldowns: [0, 0, 0],
         summonerCooldown: 0,
         healSpellCooldown: 0,
+        recallCooldown: 0,
 
         hp: def.baseHp,
         maxHp: def.baseHp,
@@ -643,6 +646,7 @@ export class GameSimulation {
     }
     if (hero.summonerCooldown > 0) hero.summonerCooldown = Math.max(0, hero.summonerCooldown - dt);
     if (hero.healSpellCooldown > 0) hero.healSpellCooldown = Math.max(0, hero.healSpellCooldown - dt);
+    if (hero.recallCooldown > 0) hero.recallCooldown = Math.max(0, hero.recallCooldown - dt);
     if (hero.multiKillTimer > 0) {
       hero.multiKillTimer -= dt;
       if (hero.multiKillTimer <= 0) hero.multiKillCount = 0;
@@ -828,9 +832,9 @@ export class GameSimulation {
       hero.recallTimer = 0;
     }
 
-    // Recall (回城)
-    if (input.recall && hero.recallTimer <= 0) {
-      hero.recallTimer = 4.2;
+    // Recall (回城技能 — 45秒冷却时间!)
+    if (input.recall && hero.recallTimer <= 0 && hero.recallCooldown <= 0) {
+      hero.recallTimer = RECALL_CHANNEL_TIME;
       hero.animState = 'recall';
       this.emit({ type: 'vfx', vfxKind: 'recall_start', x: hero.x, z: hero.z, color: '#38bdf8', sfxKind: 'recall' });
     }
@@ -872,6 +876,7 @@ export class GameSimulation {
         if (hero.recallTimer <= 0) {
           hero.x = ownFountain.x;
           hero.z = ownFountain.z;
+          hero.recallCooldown = RECALL_COOLDOWN;
           hero.animState = 'idle';
           this.emit({ type: 'vfx', vfxKind: 'respawn', x: hero.x, z: hero.z, color: '#38bdf8', sfxKind: 'flash' });
         }
@@ -1415,6 +1420,278 @@ export class GameSimulation {
       case 'caiwenji':
         this.castCaiwenjiSkill(hero, cast.slot, lv, dirX, dirZ);
         break;
+      case 'zhangfei':
+        this.castZhangfeiSkill(hero, cast.slot, lv, dirX, dirZ);
+        break;
+      case 'zhaoyun':
+        this.castZhaoyunSkill(hero, cast.slot, lv, dirX, dirZ, targetX, targetZ);
+        break;
+      case 'zhugeliang':
+        this.castZhugeliangSkill(hero, cast.slot, lv, dirX, dirZ, nearestEnemy);
+        break;
+      case 'sunshangxiang':
+        this.castSunshangxiangSkill(hero, cast.slot, lv, dirX, dirZ, targetX, targetZ);
+        break;
+      case 'lanling':
+        this.castLanlingSkill(hero, cast.slot, lv, dirX, dirZ);
+        break;
+      case 'guanyu':
+        this.castGuanyuSkill(hero, cast.slot, lv, dirX, dirZ);
+        break;
+    }
+  }
+
+  private castZhangfeiSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number): void {
+    // Passive: every skill adds iron shield!
+    hero.shield = Math.min(hero.maxHp * 0.65, hero.shield + 220 + hero.maxHp * 0.06);
+    if (slot === 0) {
+      const dmg = 340 + lv * 65 + hero.ad * 1.1;
+      this.damageEnemiesInRadius(hero, hero.x, hero.z, 6.0, dmg, 'physical', { slow: 0.4, slowDur: 2.0 });
+      this.emit({ type: 'vfx', vfxKind: 'lubu_cleave', x: hero.x, z: hero.z, angle: hero.facing, radius: 6.0, color: '#f59e0b', sfxKind: 'heavy_slash' });
+    } else if (slot === 1) {
+      hero.x = clamp(hero.x + dirX * 9.0, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 9.0, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      const shieldAmt = 520 + lv * 120 + hero.maxHp * 0.1;
+      for (const ally of this.heroes) {
+        if (ally.alive && ally.team === hero.team && dist(hero.x, hero.z, ally.x, ally.z) <= 7.5) {
+          ally.shield = Math.min(ally.maxHp * 0.6, ally.shield + shieldAmt);
+        }
+      }
+      this.emit({ type: 'vfx', vfxKind: 'sanctuary', x: hero.x, z: hero.z, radius: 7.2, color: '#fbbf24', sfxKind: 'skill_holy' });
+    } else {
+      hero.shield = Math.min(hero.maxHp * 0.75, hero.shield + hero.maxHp * 0.4);
+      const cx = hero.x + dirX * 5.8;
+      const cz = hero.z + dirZ * 5.8;
+      this.damageEnemiesInRadius(hero, cx, cz, 7.2, 460 + lv * 140 + hero.ad * 1.0, 'physical', { stun: 1.5, slow: 0.4, slowDur: 2.5 });
+      this.emit({ type: 'vfx', vfxKind: 'lubu_ult_land', x: cx, z: cz, radius: 7.2, color: '#f97316', sfxKind: 'ult_slam' });
+    }
+  }
+
+  private castZhaoyunSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number, targetX: number, targetZ: number): void {
+    if (slot === 0) {
+      const sx = hero.x;
+      const sz = hero.z;
+      hero.x = clamp(hero.x + dirX * 9.2, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 9.2, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesAlongLine(hero, sx, sz, hero.x, hero.z, 2.8, 280 + lv * 60 + hero.ad * 1.1, 'physical');
+      this.emit({ type: 'vfx', vfxKind: 'libai_dash', x: sx, z: sz, targetX: hero.x, targetZ: hero.z, color: '#38bdf8', sfxKind: 'dash' });
+    } else if (slot === 1) {
+      const cx = hero.x + dirX * 4.2;
+      const cz = hero.z + dirZ * 4.2;
+      const dmg = 160 + lv * 38 + hero.ad * 0.55;
+      this.emit({ type: 'vfx', vfxKind: 'libai_ult', x: cx, z: cz, radius: 4.8, angle: hero.facing, color: '#60a5fa', sfxKind: 'libai_ult' });
+      for (let i = 0; i < 3; i++) {
+        this.delayedActions.push({
+          time: this.time + i * 0.14,
+          fn: () => {
+            if (!hero.alive) return;
+            this.damageEnemiesInRadius(hero, cx, cz, 4.8, dmg, 'physical');
+            this.healHero(hero, 90 + lv * 25 + hero.ad * 0.25);
+          },
+        });
+      }
+    } else {
+      const lx = clamp(targetX, 5, MAP_SIZE - 5);
+      const lz = clamp(targetZ, 5, MAP_SIZE - 5);
+      hero.x = lx;
+      hero.z = lz;
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesInRadius(hero, lx, lz, 5.8, 480 + lv * 150 + hero.ad * 1.35, 'physical', { knockup: 1.0 });
+      this.emit({ type: 'vfx', vfxKind: 'holy_slam', x: lx, z: lz, radius: 5.8, color: '#3b82f6', sfxKind: 'ult_slam' });
+    }
+  }
+
+  private castZhugeliangSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number, nearestEnemy?: HeroState): void {
+    if (slot === 0) {
+      const baseAngle = Math.atan2(dirX, dirZ);
+      const dmg = 330 + lv * 68 + hero.ap * 0.85;
+      for (const offset of [-0.24, 0, 0.24]) {
+        const a = baseAngle + offset;
+        this.projectiles.push({
+          id: this.uid('proj'),
+          ownerId: hero.id,
+          team: hero.team,
+          kind: 'zhuge_s1',
+          x: hero.x,
+          z: hero.z,
+          vx: Math.sin(a) * 28,
+          vz: Math.cos(a) * 28,
+          radius: 1.6,
+          speed: 28,
+          damage: dmg,
+          damageType: 'magic',
+          maxDist: 16.5,
+          traveled: 0,
+          color: '#818cf8',
+          hitIds: [],
+          pierce: true,
+        });
+      }
+      this.emit({ type: 'sfx', sfxKind: 'magic_wave', x: hero.x, z: hero.z });
+    } else if (slot === 1) {
+      const sx = hero.x;
+      const sz = hero.z;
+      this.damageEnemiesInRadius(hero, sx, sz, 4.2, 260 + lv * 45 + hero.ap * 0.6, 'magic', { slow: 0.45, slowDur: 1.5 });
+      hero.x = clamp(hero.x + dirX * 9.5, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 9.5, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesInRadius(hero, hero.x, hero.z, 4.2, 260 + lv * 45 + hero.ap * 0.6, 'magic', { slow: 0.45, slowDur: 1.5 });
+      this.emit({ type: 'vfx', vfxKind: 'libai_dash', x: sx, z: sz, targetX: hero.x, targetZ: hero.z, color: '#6366f1', sfxKind: 'flash' });
+    } else {
+      const target = nearestEnemy || this.heroes.find((e) => e.alive && e.team !== hero.team && dist(hero.x, hero.z, e.x, e.z) <= 22);
+      const missingRatio = target ? 1 - target.hp / Math.max(1, target.maxHp) : 0.3;
+      const dmg = (540 + lv * 160 + hero.ap * 0.95) * (1 + missingRatio * 0.9);
+      this.projectiles.push({
+        id: this.uid('proj'),
+        ownerId: hero.id,
+        team: hero.team,
+        kind: 'zhuge_ult',
+        x: hero.x,
+        z: hero.z,
+        vx: dirX * 30,
+        vz: dirZ * 30,
+        targetId: target?.id,
+        radius: 2.2,
+        speed: 30,
+        damage: dmg,
+        damageType: 'magic',
+        maxDist: 28,
+        traveled: 0,
+        color: '#6366f1',
+        hitIds: [],
+      });
+      this.emit({ type: 'sfx', sfxKind: 'phoenix_ult', x: hero.x, z: hero.z });
+    }
+  }
+
+  private castSunshangxiangSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number, targetX: number, targetZ: number): void {
+    if (slot === 0) {
+      hero.x = clamp(hero.x + dirX * 7.2, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 7.2, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      const dmg = 340 + lv * 65 + hero.ad * 1.25;
+      this.projectiles.push({
+        id: this.uid('proj'),
+        ownerId: hero.id,
+        team: hero.team,
+        kind: 'sun_s1',
+        x: hero.x,
+        z: hero.z,
+        vx: dirX * 38,
+        vz: dirZ * 38,
+        radius: 2.0,
+        speed: 38,
+        damage: dmg,
+        damageType: 'physical',
+        maxDist: 17,
+        traveled: 0,
+        color: '#fb7185',
+        hitIds: [],
+        pierce: true,
+      });
+      this.emit({ type: 'vfx', vfxKind: 'flash', x: hero.x, z: hero.z, color: '#fb7185', sfxKind: 'bow' });
+    } else if (slot === 1) {
+      this.damageEnemiesInRadius(hero, targetX, targetZ, 4.8, 300 + lv * 55 + hero.ad * 0.9, 'physical', { slow: 0.45, slowDur: 2.0 });
+      this.emit({ type: 'vfx', vfxKind: 'solar_pillar', x: targetX, z: targetZ, radius: 4.8, color: '#f97316', sfxKind: 'solar_hit' });
+    } else {
+      const dmg = 620 + lv * 175 + hero.ad * 1.45;
+      this.projectiles.push({
+        id: this.uid('proj'),
+        ownerId: hero.id,
+        team: hero.team,
+        kind: 'sun_ult',
+        x: hero.x,
+        z: hero.z,
+        vx: dirX * 34,
+        vz: dirZ * 34,
+        radius: 3.4,
+        speed: 34,
+        damage: dmg,
+        damageType: 'physical',
+        maxDist: 26,
+        traveled: 0,
+        color: '#ef4444',
+        hitIds: [],
+      });
+      this.emit({ type: 'sfx', sfxKind: 'phoenix_ult', x: hero.x, z: hero.z });
+    }
+  }
+
+  private castLanlingSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number): void {
+    if (slot === 0) {
+      const dmg = 260 + lv * 55 + hero.ad * 1.05;
+      this.damageEnemiesInRadius(hero, hero.x, hero.z, 5.5, dmg, 'physical');
+      this.delayedActions.push({
+        time: this.time + 0.16,
+        fn: () => {
+          if (hero.alive) this.damageEnemiesInRadius(hero, hero.x, hero.z, 5.5, dmg * 0.8, 'physical');
+        },
+      });
+      this.emit({ type: 'vfx', vfxKind: 'slash_true', x: hero.x, z: hero.z, angle: hero.facing, radius: 5.5, color: '#a855f7', sfxKind: 'heavy_slash' });
+    } else if (slot === 1) {
+      const dmg = 290 + lv * 55 + hero.ad * 0.9;
+      this.projectiles.push({
+        id: this.uid('proj'),
+        ownerId: hero.id,
+        team: hero.team,
+        kind: 'lanling_s2',
+        x: hero.x,
+        z: hero.z,
+        vx: dirX * 30,
+        vz: dirZ * 30,
+        radius: 1.9,
+        speed: 30,
+        damage: dmg,
+        damageType: 'physical',
+        maxDist: 16,
+        traveled: 0,
+        color: '#c084fc',
+        hitIds: [],
+        stunDuration: 1.0,
+        pierce: true,
+      });
+      this.healHero(hero, 180 + lv * 35);
+      this.emit({ type: 'sfx', sfxKind: 'sword_slash', x: hero.x, z: hero.z });
+    } else {
+      const sx = hero.x;
+      const sz = hero.z;
+      hero.x = clamp(hero.x + dirX * 13.0, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 13.0, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesAlongLine(hero, sx, sz, hero.x, hero.z, 3.4, 640 + lv * 190 + hero.ad * 1.75, 'physical');
+      this.emit({ type: 'vfx', vfxKind: 'libai_dash', x: sx, z: sz, targetX: hero.x, targetZ: hero.z, color: '#7c3aed', sfxKind: 'ult_slam' });
+    }
+  }
+
+  private castGuanyuSkill(hero: HeroState, slot: 0 | 1 | 2, lv: number, dirX: number, dirZ: number): void {
+    if (slot === 0) {
+      const cx = hero.x + dirX * 4.5;
+      const cz = hero.z + dirZ * 4.5;
+      const dmg = 420 + lv * 95 + hero.ad * 1.45 + hero.maxHp * 0.06;
+      this.damageEnemiesInRadius(hero, cx, cz, 5.8, dmg, 'physical');
+      this.emit({ type: 'vfx', vfxKind: 'lubu_cleave', x: hero.x, z: hero.z, angle: Math.atan2(dirX, dirZ), radius: 8.5, color: '#22c55e', sfxKind: 'heavy_slash' });
+    } else if (slot === 1) {
+      hero.stunTimer = 0;
+      hero.slowTimer = 0;
+      hero.speedBoostTimer = 3.0;
+      hero.speedBoostFactor = 0.4;
+      hero.x = clamp(hero.x + dirX * 8.0, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 8.0, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesInRadius(hero, hero.x, hero.z, 5.2, 310 + lv * 65 + hero.ad * 0.9, 'physical', { stun: 0.9 });
+      this.emit({ type: 'vfx', vfxKind: 'holy_slam', x: hero.x, z: hero.z, radius: 5.2, color: '#4ade80', sfxKind: 'ult_slam' });
+    } else {
+      const sx = hero.x;
+      const sz = hero.z;
+      hero.speedBoostTimer = 6.0;
+      hero.speedBoostFactor = 0.45;
+      hero.x = clamp(hero.x + dirX * 14.5, 4, MAP_SIZE - 4);
+      hero.z = clamp(hero.z + dirZ * 14.5, 4, MAP_SIZE - 4);
+      this.resolveHeroCollisions(hero);
+      this.damageEnemiesAlongLine(hero, sx, sz, hero.x, hero.z, 4.8, 520 + lv * 150 + hero.maxHp * 0.12, 'physical', 1.1);
+      this.emit({ type: 'vfx', vfxKind: 'lubu_ult_land', x: hero.x, z: hero.z, radius: 6.5, color: '#10b981', sfxKind: 'ult_slam' });
     }
   }
 

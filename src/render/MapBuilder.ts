@@ -79,9 +79,9 @@ export class MapBuilder {
   }
 
   private buildRiverWater(): void {
-    // Diagonal shimmering river ribbon along x = z
-    const len = 176;
-    const width = 14.5;
+    // Diagonal shimmering river ribbon along x = z across 240x240 canyon
+    const len = MAP_SIZE * 1.12;
+    const width = 20.5;
     const geo = new THREE.PlaneGeometry(width, len, 12, 48);
     geo.rotateX(-Math.PI / 2);
     geo.rotateY(-Math.PI / 4);

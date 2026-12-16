@@ -2772,3 +2772,71 @@ select {
     width: 330px;
   }
 }
+
+
+/* Role Filter Pills & Recall Button on Red Squad Cards */
+.role-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  z-index: 2;
+}
+
+.role-filter-btn {
+  padding: 3px 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.72);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.role-filter-btn.active,
+.role-filter-btn:hover {
+  border-color: #facc15;
+  background: rgba(234, 179, 8, 0.25);
+  color: #fef08a;
+}
+
+.hero-mini-chip em {
+  font-style: normal;
+  font-size: 10px;
+  opacity: 0.75;
+  margin-left: 2px;
+}
+
+.sq-role {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fde047;
+  margin-left: 3px;
+}
+
+.sq-recall {
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid #38bdf8;
+  background: rgba(14, 116, 144, 0.45);
+  color: #e0f2fe;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sq-recall:hover {
+  background: rgba(56, 189, 248, 0.4);
+}
+
+.sq-recall.cooling {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.75);
+  color: #94a3b8;
+}
