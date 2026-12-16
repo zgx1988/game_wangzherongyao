@@ -153,7 +153,7 @@ export class MapBuilder {
     });
 
     for (const w of MAP_WALLS) {
-      const isBlueSide = w.x + w.z >= MAP_SIZE;
+      const isBlueSide = w.x + w.z < MAP_SIZE;
       const wallGroup = new THREE.Group();
       wallGroup.position.set(w.x, 0, w.z);
       wallGroup.rotation.y = w.rot;
@@ -317,7 +317,7 @@ export class MapBuilder {
         new THREE.CylinderGeometry(0.9, 1.4, 7.5, 8),
         new THREE.MeshStandardMaterial({ color: 0xd4a441, metalness: 0.65, roughness: 0.3 })
       );
-      const sign = f.pos === BLUE_FOUNTAIN ? -1 : 1;
+      const sign = f.pos === RED_FOUNTAIN ? -1 : 1;
       pillar.position.set(f.pos.x + sign * 4.5, 3.75, f.pos.z - sign * 4.5);
       pillar.castShadow = true;
       this.group.add(pillar);
@@ -342,7 +342,7 @@ export class MapBuilder {
       bGroup.position.set(b.x, 0, b.z);
       bGroup.rotation.y = b.rot;
 
-      const isBlueSide = b.x + b.z >= MAP_SIZE;
+      const isBlueSide = b.x + b.z < MAP_SIZE;
       const mat1 = new THREE.MeshStandardMaterial({
         color: isBlueSide ? 0x1b7a46 : 0x3b7a38,
         roughness: 0.82,

@@ -1,8 +1,7 @@
 import { computeBotInput } from './BotAI';
 import {
-  BLUE_CRYSTAL,
   BLUE_FOUNTAIN,
-  DEFAULT_TEAM_LANES,
+  DEFAULT_3V3_LANES,
   FOUNTAIN_RADIUS,
   HERO_SPAWN_OFFSETS,
   LANE_WAYPOINTS_BLUE,
@@ -11,15 +10,17 @@ import {
   MAP_SIZE,
   MAP_WALLS,
   MONSTER_BLUEPRINTS,
-  RED_CRYSTAL,
   RED_FOUNTAIN,
+  RED_HERO_COLORS,
   TURRET_BLUEPRINTS,
   XP_TABLE,
+  findLandmarkByCodeOrName,
   pointInOrientedBox,
   resolveCircleWall,
 } from './constants';
 import { HEROES, SUMMONER_SKILLS } from './heroes';
 import { ITEMS, getNetItemCost } from './items';
+import { buildPlannedRoute } from './Pathfinding';
 import {
   AiDifficulty,
   DamageType,
@@ -27,6 +28,7 @@ import {
   GroundZoneState,
   HeroId,
   HeroState,
+  HeroTacticalOrder,
   MinionState,
   MinionType,
   MonsterState,
@@ -34,10 +36,21 @@ import {
   ProjectileState,
   RoomSlot,
   SummonerSkillId,
+  TacticalAction,
   Team,
   TurretState,
+  Vec2,
   WorldSnapshot,
 } from './types';
+
+export interface TacticalOrderInput {
+  heroIndex: number; // 1, 2, or 3
+  action: TacticalAction;
+  targetCode?: string;
+  viaCode?: string;
+  targetHeroIndex?: number; // 1, 2, or 3 (enemy Blue hero for attack_hero/ambush, or Red ally for follow_ally)
+  summary?: string;
+}
 
 function dist(ax: number, az: number, bx: number, bz: number): number {
   return Math.hypot(ax - bx, az - bz);
@@ -93,8 +106,8 @@ export class GameSimulation {
     this.initHeroes(config.slots);
     this.emit({
       type: 'announce',
-      text: '欢迎来到荣耀峡谷！',
-      subText: '5v5 经典竞技即将开始',
+      text: '欢迎来到荣耀峡谷 · AI 战略指挥版！',
+      subText: '红方 3 英雄听候你的语音/文字战略调遣 · 蓝方纯电脑迎战',
       color: '#fbbf24',
       sfxKind: 'announce_welcome',
     });
@@ -134,6 +147,8 @@ export class GameSimulation {
       };
       return {
         id: bp.id,
+        code: bp.code,
+        name: bp.name,
         team: bp.team,
         lane: bp.lane,
         tier: bp.tier,
@@ -156,6 +171,7 @@ export class GameSimulation {
   private initMonsters(): void {
     this.monsters = MONSTER_BLUEPRINTS.map((bp) => ({
       id: bp.id,
+      code: bp.code,
       type: bp.type,
       name: bp.name,
       homeX: bp.x,
@@ -182,28 +198,32 @@ export class GameSimulation {
   private initHeroes(slots: RoomSlot[]): void {
     this.heroes = slots.map((slot) => {
       const def = HEROES[slot.heroId];
-      const base = slot.team === 'blue' ? BLUE_FOUNTAIN : RED_FOUNTAIN;
+      const base = slot.team === 'red' ? RED_FOUNTAIN : BLUE_FOUNTAIN;
       const off = HERO_SPAWN_OFFSETS[slot.slotIndex % HERO_SPAWN_OFFSETS.length];
-      const sign = slot.team === 'blue' ? 1 : -1;
+      const sign = slot.team === 'red' ? 1 : -1;
       const x = clamp(base.x + off.x * sign, 6, MAP_SIZE - 6);
       const z = clamp(base.z + off.z * sign, 6, MAP_SIZE - 6);
+      const unitNum = slot.slotIndex + 1;
+      const unitCode = `${slot.team === 'red' ? 'R' : 'B'}${unitNum}`;
 
       const hero: HeroState = {
         id: `${slot.team}_${slot.slotIndex}`,
+        unitNumber: unitNum,
+        unitCode,
         playerId: slot.playerId,
         playerName: slot.playerName,
         isBot: slot.isBot,
         team: slot.team,
         slotIndex: slot.slotIndex,
         heroId: slot.heroId,
-        lane: DEFAULT_TEAM_LANES[slot.slotIndex % DEFAULT_TEAM_LANES.length],
+        lane: DEFAULT_3V3_LANES[slot.slotIndex % DEFAULT_3V3_LANES.length],
         summonerSkill: slot.summonerSkill,
 
         x,
         z,
         vx: 0,
         vz: 0,
-        facing: slot.team === 'blue' ? -Math.PI * 0.75 : Math.PI * 0.25,
+        facing: slot.team === 'red' ? -Math.PI * 0.75 : Math.PI * 0.25,
         radius: 1.15,
 
         alive: true,
@@ -211,7 +231,7 @@ export class GameSimulation {
         level: 1,
         xp: 0,
         xpToNext: XP_TABLE[1],
-        gold: 360, // Classic HoK starting gold (enough for boots or tier-1 component!)
+        gold: 380,
         skillPoints: 1,
         skillLevels: [0, 0, 0],
         skillCooldowns: [0, 0, 0],
@@ -240,6 +260,8 @@ export class GameSimulation {
         magicPen: 0,
 
         items: [],
+        activeOrder: null,
+        aiStatusText: '准备出击',
 
         attackCooldown: 0,
         animState: 'idle',
@@ -570,7 +592,7 @@ export class GameSimulation {
             type: mtype,
             x: wps[0].x + offset * 0.7,
             z: wps[0].z - offset * 0.7,
-            facing: team === 'blue' ? -Math.PI * 0.75 : Math.PI * 0.25,
+            facing: team === 'red' ? -Math.PI * 0.75 : Math.PI * 0.25,
             hp: Math.round(st.hp * hpScale),
             maxHp: Math.round(st.hp * hpScale),
             ad: Math.round(st.ad * adScale),
@@ -630,9 +652,9 @@ export class GameSimulation {
       hero.respawnTimer -= dt;
       hero.animState = 'dead';
       if (hero.respawnTimer <= 0) {
-        const base = hero.team === 'blue' ? BLUE_FOUNTAIN : RED_FOUNTAIN;
+        const base = hero.team === 'red' ? RED_FOUNTAIN : BLUE_FOUNTAIN;
         const off = HERO_SPAWN_OFFSETS[hero.slotIndex % HERO_SPAWN_OFFSETS.length];
-        const sign = hero.team === 'blue' ? 1 : -1;
+        const sign = hero.team === 'red' ? 1 : -1;
         hero.x = clamp(base.x + off.x * sign, 6, MAP_SIZE - 6);
         hero.z = clamp(base.z + off.z * sign, 6, MAP_SIZE - 6);
         hero.alive = true;
@@ -2030,6 +2052,7 @@ export class GameSimulation {
     victim.killStreak = 0;
     victim.respawnTimer = clamp(8 + victim.level * 1.8 + this.time * 0.015, 8, 38);
     victim.animState = 'dead';
+    victim.activeOrder = null;
     victim.arthurS2Timer = 0;
     victim.caiwenjiS1Timer = 0;
     victim.caiwenjiS3Timer = 0;
@@ -2765,6 +2788,183 @@ export class GameSimulation {
     }
   }
 
+  public clearTacticalOrder(heroIndex?: number): void {
+    for (const h of this.heroes) {
+      if (h.team !== 'red') continue;
+      if (heroIndex === undefined || h.unitNumber === heroIndex) {
+        h.activeOrder = null;
+      }
+    }
+  }
+
+  public issueTacticalOrder(spec: TacticalOrderInput): HeroTacticalOrder | null {
+    const hero = this.heroes.find((h) => h.team === 'red' && h.unitNumber === spec.heroIndex);
+    if (!hero) return null;
+
+    if (spec.action === 'auto') {
+      hero.activeOrder = null;
+      this.emit({
+        type: 'order',
+        unitId: hero.id,
+        text: `[红${hero.unitNumber}] 已恢复自主作战`,
+        color: RED_HERO_COLORS[(hero.unitNumber - 1) % 3],
+        sfxKind: 'ping',
+      });
+      return null;
+    }
+
+    const color = RED_HERO_COLORS[(hero.unitNumber - 1) % 3];
+    const stops: Vec2[] = [];
+
+    // Optional intermediate staging point (e.g. "去中路3号塔那里攻击蓝3" -> stop via B-MID-3!)
+    const viaLm = findLandmarkByCodeOrName(spec.viaCode);
+    if (viaLm) {
+      stops.push({ x: viaLm.x, z: viaLm.z });
+    }
+
+    let targetX = hero.x;
+    let targetZ = hero.z;
+    let targetCode = spec.targetCode;
+    let targetUnitId: string | undefined;
+    let defaultSummary = spec.summary || '';
+
+    if (spec.action === 'recall') {
+      targetX = RED_FOUNTAIN.x;
+      targetZ = RED_FOUNTAIN.z;
+      targetCode = 'R-FONT';
+      defaultSummary = defaultSummary || '回城补血';
+    } else if (spec.action === 'attack_hero') {
+      const targetBlue =
+        (spec.targetHeroIndex
+          ? this.heroes.find((h) => h.team === 'blue' && h.unitNumber === spec.targetHeroIndex)
+          : undefined) ||
+        this.heroes
+          .filter((h) => h.team === 'blue' && h.alive)
+          .sort((a, b) => dist(hero.x, hero.z, a.x, a.z) - dist(hero.x, hero.z, b.x, b.z))[0];
+
+      const lm = findLandmarkByCodeOrName(spec.targetCode);
+      if (lm && !viaLm) {
+        stops.push({ x: lm.x, z: lm.z });
+        targetCode = lm.code;
+      }
+      if (targetBlue) {
+        targetUnitId = targetBlue.id;
+        targetX = targetBlue.x;
+        targetZ = targetBlue.z;
+        defaultSummary =
+          defaultSummary ||
+          `${viaLm ? `经${viaLm.code}` : lm ? `至${lm.code}` : ''}集火蓝${targetBlue.unitNumber}`;
+      } else if (lm) {
+        targetX = lm.x;
+        targetZ = lm.z;
+        defaultSummary = defaultSummary || `前往${lm.code}搜敌`;
+      }
+    } else if (spec.action === 'kill_monster') {
+      const lm = findLandmarkByCodeOrName(spec.targetCode);
+      let mon = lm?.entityId ? this.monsters.find((m) => m.id === lm.entityId) : undefined;
+      if (!mon) {
+        // Default to alive Tyrant / Overlord / River Spirit ("中间的大怪")
+        mon =
+          this.monsters.find((m) => m.alive && m.type === 'tyrant') ||
+          this.monsters.find((m) => m.alive && m.type === 'overlord') ||
+          this.monsters.find((m) => m.type === 'tyrant') ||
+          this.monsters[0];
+      }
+      if (mon) {
+        targetUnitId = mon.id;
+        targetCode = mon.code;
+        targetX = mon.x;
+        targetZ = mon.z;
+        defaultSummary = defaultSummary || `击杀${mon.name}`;
+      }
+    } else if (spec.action === 'push_turret') {
+      const lm = findLandmarkByCodeOrName(spec.targetCode);
+      let tower = lm?.entityId ? this.turrets.find((t) => t.id === lm.entityId) : undefined;
+      if (!tower) {
+        tower = this.turrets
+          .filter((t) => t.team === 'blue' && t.alive)
+          .sort((a, b) => dist(hero.x, hero.z, a.x, a.z) - dist(hero.x, hero.z, b.x, b.z))[0];
+      }
+      if (tower) {
+        targetUnitId = tower.id;
+        targetCode = tower.code;
+        targetX = tower.x;
+        targetZ = tower.z;
+        defaultSummary = defaultSummary || `推进${tower.code}`;
+      }
+    } else if (spec.action === 'ambush') {
+      const lm =
+        findLandmarkByCodeOrName(spec.targetCode) ||
+        findLandmarkByCodeOrName('BUSH-MID-L')!;
+      targetCode = lm.code;
+      targetX = lm.x;
+      targetZ = lm.z;
+      if (spec.targetHeroIndex) {
+        const prey = this.heroes.find((h) => h.team === 'blue' && h.unitNumber === spec.targetHeroIndex);
+        if (prey) targetUnitId = prey.id;
+      }
+      defaultSummary = defaultSummary || `埋伏${lm.name}`;
+    } else if (spec.action === 'defend') {
+      const lm =
+        findLandmarkByCodeOrName(spec.targetCode) ||
+        findLandmarkByCodeOrName('R-BASE')!;
+      targetCode = lm.code;
+      targetX = lm.x;
+      targetZ = lm.z;
+      defaultSummary = defaultSummary || `回防${lm.name}`;
+    } else if (spec.action === 'follow_ally') {
+      const ally = this.heroes.find(
+        (h) => h.team === 'red' && h.unitNumber === (spec.targetHeroIndex || 1) && h.id !== hero.id
+      );
+      if (ally) {
+        targetUnitId = ally.id;
+        targetX = ally.x;
+        targetZ = ally.z;
+        defaultSummary = defaultSummary || `配合红${ally.unitNumber}行动`;
+      }
+    } else {
+      // 'move'
+      const lm =
+        findLandmarkByCodeOrName(spec.targetCode) ||
+        findLandmarkByCodeOrName('MID-CENTER')!;
+      targetCode = lm.code;
+      targetX = lm.x;
+      targetZ = lm.z;
+      defaultSummary = defaultSummary || `前往${lm.name}`;
+    }
+
+    stops.push({ x: targetX, z: targetZ });
+    const waypoints = spec.action === 'recall' ? [{ x: targetX, z: targetZ }] : buildPlannedRoute(hero.x, hero.z, stops);
+
+    const order: HeroTacticalOrder = {
+      id: this.uid('ord'),
+      action: spec.action,
+      summary: defaultSummary,
+      targetCode,
+      viaCode: viaLm?.code,
+      targetUnitId,
+      targetX,
+      targetZ,
+      waypoints,
+      color,
+      issuedAt: this.time,
+      expiresAt: this.time + 75,
+      phase: 'moving',
+    };
+
+    hero.activeOrder = order;
+    this.emit({
+      type: 'order',
+      unitId: hero.id,
+      x: targetX,
+      z: targetZ,
+      text: `[红${hero.unitNumber} · ${HEROES[hero.heroId].name}] ${order.summary}`,
+      color,
+      sfxKind: 'ping',
+    });
+    return order;
+  }
+
   public buildSnapshot(): WorldSnapshot {
     const events = this.pendingEvents;
     this.pendingEvents = [];
@@ -2775,7 +2975,16 @@ export class GameSimulation {
       winner: this.winner,
       blueKills: this.blueKills,
       redKills: this.redKills,
-      heroes: this.heroes.map((h) => ({ ...h, skillLevels: [...h.skillLevels] as [number, number, number], skillCooldowns: [...h.skillCooldowns] as [number, number, number], items: [...h.items], buffs: [...h.buffs] })),
+      heroes: this.heroes.map((h) => ({
+        ...h,
+        skillLevels: [...h.skillLevels] as [number, number, number],
+        skillCooldowns: [...h.skillCooldowns] as [number, number, number],
+        items: [...h.items],
+        buffs: [...h.buffs],
+        activeOrder: h.activeOrder
+          ? { ...h.activeOrder, waypoints: h.activeOrder.waypoints.map((p) => ({ ...p })) }
+          : null,
+      })),
       minions: this.minions.map((m) => ({ ...m })),
       turrets: this.turrets.map((t) => ({ ...t })),
       monsters: this.monsters.map((m) => ({ ...m })),
@@ -2786,55 +2995,51 @@ export class GameSimulation {
   }
 }
 
-// Helper to create a clean 5v5 solo match slot layout
-export function createSoloMatchSlots(
-  playerName: string,
-  playerHeroId: HeroId,
-  playerSummoner: SummonerSkillId,
-  playerTeam: Team = 'blue'
+// Create 3v3 AI Strategic Commander match slots:
+// RED (Bottom-Left): 3 AI Heroes commanded by Human + LLM!
+// BLUE (Top-Right): 3 Pure-AI Opponent Heroes!
+export function create3v3CommanderSlots(
+  redHeroes: [HeroId, HeroId, HeroId] = ['lubu', 'daji', 'libai'],
+  blueHeroes: [HeroId, HeroId, HeroId] = ['arthur', 'caiwenji', 'houyi']
 ): RoomSlot[] {
-  const botNames = [
-    '剑意凌霜', '寒江孤影', '长安月色', '赤壁烽火', '破晓星辰',
-    '云梦泽客', '青龙偃月', '玄武镇岳', '朱雀焚天', '白虎啸风',
-  ];
-
-  const buildTeam = (team: Team, hasHuman: boolean): RoomSlot[] => {
-    // Authentic 5-role composition: [Top, Jungle, Mid, Bot ADC, Bot Support]
-    const defaultLineup: HeroId[] = ['arthur', 'libai', 'daji', 'houyi', 'caiwenji'];
-    const humanPreferredSlot: Record<HeroId, number> = {
-      arthur: 0,
-      lubu: 0,
-      libai: 1,
-      daji: 2,
-      houyi: 3,
-      caiwenji: 4,
-    };
-    const lineup = [...defaultLineup];
-    const hSlot = hasHuman ? humanPreferredSlot[playerHeroId] : -1;
-    if (hasHuman) {
-      lineup[hSlot] = playerHeroId;
-    } else if (team === 'red') {
-      lineup[0] = 'lubu'; // Give Red team Lu Bu vs Blue Arthur for variety!
-    }
-
-    const nameOffset = team === 'blue' ? 0 : 5;
-    return lineup.map((hId, i) => {
-      const isPlayer = hasHuman && i === hSlot;
-      return {
-        team,
-        slotIndex: i,
-        playerId: isPlayer ? 'local_player' : null,
-        playerName: isPlayer ? playerName : botNames[nameOffset + i],
-        isBot: !isPlayer,
-        heroId: hId,
-        summonerSkill: isPlayer ? playerSummoner : i === 1 ? 'smite' : i === 4 ? 'heal' : 'flash',
-        ready: true,
-      };
+  const slots: RoomSlot[] = [];
+  redHeroes.forEach((hId, i) => {
+    const def = HEROES[hId];
+    slots.push({
+      team: 'red',
+      slotIndex: i,
+      playerId: null,
+      playerName: `红${i + 1} · ${def.name}`,
+      isBot: true,
+      heroId: hId,
+      summonerSkill: i === 2 ? 'smite' : 'flash',
+      ready: true,
     });
-  };
+  });
+  blueHeroes.forEach((hId, i) => {
+    const def = HEROES[hId];
+    slots.push({
+      team: 'blue',
+      slotIndex: i,
+      playerId: null,
+      playerName: `蓝${i + 1} · ${def.name}`,
+      isBot: true,
+      heroId: hId,
+      summonerSkill: i === 2 ? 'smite' : i === 1 ? 'heal' : 'flash',
+      ready: true,
+    });
+  });
+  return slots;
+}
 
-  return [
-    ...buildTeam('blue', playerTeam === 'blue'),
-    ...buildTeam('red', playerTeam === 'red'),
-  ];
+// Legacy helper kept for LAN compatibility
+export function createSoloMatchSlots(
+  _playerName: string,
+  playerHeroId: HeroId,
+  _playerSummoner: SummonerSkillId,
+  _playerTeam: Team = 'red'
+): RoomSlot[] {
+  const all: HeroId[] = ['lubu', 'daji', 'libai', 'houyi', 'arthur', 'caiwenji'];
+  const pool = all.filter((h) => h !== playerHeroId);
+  return create3v3CommanderSlots([playerHeroId, pool[0], pool[1]], ['arthur', 'caiwenji', 'houyi']);
 }

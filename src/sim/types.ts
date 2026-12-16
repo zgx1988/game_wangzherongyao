@@ -13,11 +13,50 @@ export interface Vec2 {
   z: number;
 }
 
+export type TacticalAction =
+  | 'move'
+  | 'attack_hero'
+  | 'kill_monster'
+  | 'push_turret'
+  | 'ambush'
+  | 'defend'
+  | 'recall'
+  | 'follow_ally'
+  | 'auto';
+
+export interface HeroTacticalOrder {
+  id: string;
+  action: TacticalAction;
+  summary: string;
+  targetCode?: string; // e.g. 'B-MID-3', 'BOSS-TYRANT', 'BUSH-MID-L'
+  viaCode?: string; // optional intermediate landmark code
+  targetUnitId?: string; // e.g. 'blue_2', 'tyrant', 'blue_mid_hg'
+  targetX: number;
+  targetZ: number;
+  waypoints: Vec2[]; // dynamic planned route from hero to destination
+  color: string;
+  issuedAt: number;
+  expiresAt: number;
+  phase: 'moving' | 'engaging' | 'holding';
+}
+
+export interface MapLandmark {
+  code: string;
+  name: string;
+  shortLabel: string;
+  category: 'crystal' | 'fountain' | 'turret' | 'buff' | 'monster' | 'boss' | 'bush' | 'zone';
+  team: Team | 'neutral';
+  x: number;
+  z: number;
+  entityId?: string;
+  aliases: string[];
+}
+
 export interface SkillDefinition {
   slot: 0 | 1 | 2;
   name: string;
   desc: string;
-  cooldowns: number[]; // per skill level
+  cooldowns: number[];
   manaCost: number[];
   range: number;
   radius: number;
@@ -33,7 +72,7 @@ export interface HeroDefinition {
   title: string;
   role: '战士' | '刺客' | '法师' | '射手' | '辅助';
   defaultLane: Lane;
-  difficulty: number; // 1-3
+  difficulty: number;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
@@ -49,9 +88,9 @@ export interface HeroDefinition {
   armorPerLevel: number;
   baseMr: number;
   mrPerLevel: number;
-  moveSpeed: number; // world units per second
+  moveSpeed: number;
   attackRange: number;
-  attackInterval: number; // seconds between attacks at base AS
+  attackInterval: number;
   isRanged: boolean;
   projectileSpeed: number;
   skills: [SkillDefinition, SkillDefinition, SkillDefinition];
@@ -74,15 +113,15 @@ export interface ItemDefinition {
     mp?: number;
     armor?: number;
     mr?: number;
-    attackSpeed?: number; // e.g. 0.25 = +25%
-    critChance?: number;  // 0.2 = 20%
-    critDamage?: number;  // 0.4 = +40%
-    lifesteal?: number;   // 0.15 = 15%
-    spellVamp?: number;   // 0.15 = 15%
-    cdr?: number;         // 0.1 = 10%
-    moveSpeed?: number;   // flat units/sec
-    armorPen?: number;    // flat
-    magicPen?: number;    // flat
+    attackSpeed?: number;
+    critChance?: number;
+    critDamage?: number;
+    lifesteal?: number;
+    spellVamp?: number;
+    cdr?: number;
+    moveSpeed?: number;
+    armorPen?: number;
+    magicPen?: number;
   };
   passiveDesc?: string;
 }
@@ -97,12 +136,14 @@ export interface StatusBuff {
 }
 
 export interface HeroState {
-  id: string; // e.g. 'blue_0' .. 'red_4'
-  playerId: string | null; // null if AI bot
+  id: string; // e.g. 'red_0'..'red_2', 'blue_0'..'blue_2'
+  unitNumber: number; // 1, 2, 3
+  unitCode: string; // 'R1', 'R2', 'R3', 'B1', 'B2', 'B3'
+  playerId: string | null;
   playerName: string;
   isBot: boolean;
   team: Team;
-  slotIndex: number; // 0..4
+  slotIndex: number; // 0..2
   heroId: HeroId;
   lane: Lane;
   summonerSkill: SummonerSkillId;
@@ -111,7 +152,7 @@ export interface HeroState {
   z: number;
   vx: number;
   vz: number;
-  facing: number; // radians, 0 = +Z or atan2(vx, vz)
+  facing: number;
   radius: number;
 
   alive: boolean;
@@ -124,7 +165,7 @@ export interface HeroState {
   skillLevels: [number, number, number];
   skillCooldowns: [number, number, number];
   summonerCooldown: number;
-  healSpellCooldown: number; // Built-in HoK 恢复 spell
+  healSpellCooldown: number;
 
   hp: number;
   maxHp: number;
@@ -149,11 +190,15 @@ export interface HeroState {
 
   items: string[];
 
+  // Strategic AI Command state
+  activeOrder: HeroTacticalOrder | null;
+  aiStatusText: string;
+
   // Combat & Action states
   attackCooldown: number;
   animState: 'idle' | 'run' | 'attack' | 'cast1' | 'cast2' | 'cast3' | 'dead' | 'recall';
   animTimer: number;
-  recallTimer: number; // > 0 while recalling (4.5s)
+  recallTimer: number;
   inBush: boolean;
   revealedTimer: number;
 
@@ -169,7 +214,7 @@ export interface HeroState {
   arthurS1Empowered: number;
   arthurS2Timer: number;
   libaiStacks: number;
-  libaiS1Stage: number; // 0, 1, 2
+  libaiS1Stage: number;
   libaiS1Window: number;
   libaiShadowX: number;
   libaiShadowZ: number;
@@ -199,7 +244,7 @@ export interface HeroState {
   killStreak: number;
   multiKillCount: number;
   multiKillTimer: number;
-  lastDamagedBy: Record<string, number>; // attackerId -> simTime
+  lastDamagedBy: Record<string, number>;
   buffs: StatusBuff[];
 }
 
@@ -229,6 +274,8 @@ export type TurretTier = 'outer' | 'inner' | 'highground' | 'crystal';
 
 export interface TurretState {
   id: string;
+  code: string;
+  name: string;
   team: Team;
   lane: 'top' | 'mid' | 'bot' | 'base';
   tier: TurretTier;
@@ -250,6 +297,7 @@ export type MonsterType = 'red_buff' | 'blue_buff' | 'wolf' | 'boar' | 'river_sp
 
 export interface MonsterState {
   id: string;
+  code: string;
   type: MonsterType;
   name: string;
   homeX: number;
@@ -333,7 +381,8 @@ export interface GameEvent {
     | 'announce'
     | 'chat'
     | 'gold'
-    | 'level_up';
+    | 'level_up'
+    | 'order';
   x?: number;
   z?: number;
   targetX?: number;
@@ -355,12 +404,12 @@ export interface GameEvent {
 }
 
 export interface PlayerInput {
-  moveX: number; // -1..1 world X
-  moveZ: number; // -1..1 world Z
-  moveTarget?: Vec2 | null; // Optional right-click move target
+  moveX: number;
+  moveZ: number;
+  moveTarget?: Vec2 | null;
   basicAttack: boolean;
-  targetPriority: TargetPriority;
   attackTargetId?: string | null;
+  targetPriority: TargetPriority;
   castSkill?: {
     slot: 0 | 1 | 2;
     dirX: number;
@@ -396,7 +445,6 @@ export interface WorldSnapshot {
   events: GameEvent[];
 }
 
-// LAN Lobby Protocol Types
 export interface RoomSlot {
   team: Team;
   slotIndex: number;

@@ -1,37 +1,31 @@
 import './style.css';
 import { soundEngine } from './audio/SoundEngine';
-import { LanClient } from './net/LanClient';
 import { GameRenderer } from './render/GameRenderer';
-import { GameSimulation, createSoloMatchSlots } from './sim/GameSimulation';
-import { AiDifficulty, HeroId, SummonerSkillId, Team, WorldSnapshot } from './sim/types';
+import { GameSimulation, create3v3CommanderSlots } from './sim/GameSimulation';
+import { WorldSnapshot } from './sim/types';
 import { HudController } from './ui/HudController';
-import { LobbyUI } from './ui/LobbyUI';
+import { CommanderMatchOptions, LobbyUI } from './ui/LobbyUI';
 
 const appEl = document.getElementById('app')!;
 
-const lanClient = new LanClient();
 let lobbyUI: LobbyUI | null = null;
+let lastOptions: CommanderMatchOptions = {
+  redHeroes: ['lubu', 'daji', 'libai'],
+  blueHeroes: ['arthur', 'caiwenji', 'houyi'],
+  difficulty: 'normal',
+};
+
 let activeMatch: {
-  mode: 'solo' | 'lan';
-  sim: GameSimulation | null;
+  sim: GameSimulation;
   renderer: GameRenderer;
   hud: HudController;
-  localHeroId: string;
-  latestSnapshot: WorldSnapshot | null;
+  latestSnapshot: WorldSnapshot;
+  simSpeed: number;
   rafId: number;
   lastFrameTime: number;
   elapsed: number;
   simAccum: number;
-  netSendAccum: number;
   endedHandled: boolean;
-} | null = null;
-
-let lastSoloCfg: {
-  playerName: string;
-  heroId: HeroId;
-  summonerSkill: SummonerSkillId;
-  difficulty: AiDifficulty;
-  team: Team;
 } | null = null;
 
 function stopActiveMatch(): void {
@@ -43,48 +37,23 @@ function stopActiveMatch(): void {
   appEl.innerHTML = '';
 }
 
-function showLobby(screen: 'home' | 'lan_browser' = 'home'): void {
+function showLobby(): void {
   stopActiveMatch();
   soundEngine.startBgm('lobby');
   if (!lobbyUI) {
-    lobbyUI = new LobbyUI(appEl, lanClient.getDefaultAddress(), {
-      onStartSolo: (cfg) => {
-        lastSoloCfg = cfg;
-        startSoloMatch(cfg);
+    lobbyUI = new LobbyUI(appEl, {
+      onStartMatch: (opts) => {
+        lastOptions = opts;
+        startCommanderMatch(opts);
       },
-      onLanConnect: (addr) => lanClient.connect(addr),
-      onLanRefresh: () => lanClient.listRooms(),
-      onLanCreateRoom: (roomName, playerName, heroId, summonerSkill, diff) =>
-        lanClient.createRoom(roomName, playerName, heroId, summonerSkill, diff),
-      onLanJoinRoom: (roomId, playerName) => lanClient.joinRoom(roomId, playerName),
-      onLanLeaveRoom: () => {
-        lanClient.leaveRoom();
-        lobbyUI?.updateLanState({ room: null });
-        lanClient.listRooms();
-      },
-      onLanSwitchSlot: (team, slotIndex) => lanClient.switchSlot(team, slotIndex),
-      onLanSelectHero: (heroId, summonerSkill) => lanClient.selectHero(heroId, summonerSkill),
-      onLanSetDifficulty: (diff) => lanClient.setDifficulty(diff),
-      onLanStartMatch: () => lanClient.startMatch(),
-      onReplaySolo: () => {
-        if (lastSoloCfg) startSoloMatch(lastSoloCfg);
-        else lobbyUI?.showSoloPick();
-      },
-      onBackHome: () => {
-        lobbyUI?.showHome();
-      },
+      onReplay: () => startCommanderMatch(lastOptions),
+      onBackHome: () => lobbyUI?.showHome(),
     });
   }
-  if (screen === 'lan_browser') lobbyUI.showLanBrowser();
-  else lobbyUI.showHome();
+  lobbyUI.showHome();
 }
 
-function mountMatchScene(
-  mode: 'solo' | 'lan',
-  sim: GameSimulation | null,
-  localHeroId: string,
-  localTeam: Team
-): void {
+function startCommanderMatch(opts: CommanderMatchOptions): void {
   lobbyUI?.destroy();
   appEl.innerHTML = '';
 
@@ -92,34 +61,40 @@ function mountMatchScene(
   stage.className = 'match-stage';
   appEl.appendChild(stage);
 
-  const renderer = new GameRenderer(stage, localTeam);
+  const slots = create3v3CommanderSlots(opts.redHeroes, opts.blueHeroes);
+  const sim = new GameSimulation({ difficulty: opts.difficulty, slots });
+  const renderer = new GameRenderer(stage, 'red');
   const hud = new HudController(stage, renderer, {
-    onExitMatch: () => {
-      if (mode === 'lan') lanClient.leaveRoom();
-      showLobby(mode === 'lan' ? 'lan_browser' : 'home');
+    onIssueOrders: (orders) => {
+      for (const ord of orders) {
+        sim.issueTacticalOrder(ord);
+      }
     },
+    onCancelOrder: (heroIndex) => {
+      sim.clearTacticalOrder(heroIndex);
+    },
+    onSpeedChange: (spd) => {
+      if (activeMatch) activeMatch.simSpeed = spd;
+    },
+    onExitMatch: () => showLobby(),
   });
 
   soundEngine.startBgm('battle');
 
-  const initialSnap = sim ? sim.buildSnapshot() : null;
-  if (initialSnap) {
-    renderer.ingestEvents(initialSnap.events, localHeroId);
-    hud.handleEvents(initialSnap.events, localHeroId);
-  }
+  const initialSnap = sim.buildSnapshot();
+  renderer.ingestEvents(initialSnap.events);
+  hud.handleEvents(initialSnap.events);
 
   activeMatch = {
-    mode,
     sim,
     renderer,
     hud,
-    localHeroId,
     latestSnapshot: initialSnap,
+    simSpeed: 1,
     rafId: 0,
     lastFrameTime: performance.now(),
     elapsed: 0,
     simAccum: 0,
-    netSendAccum: 0,
     endedHandled: false,
   };
 
@@ -131,98 +106,37 @@ function mountMatchScene(
     activeMatch.lastFrameTime = now;
     activeMatch.elapsed += dt;
 
-    if (activeMatch.mode === 'solo' && activeMatch.sim) {
-      // Fixed 20 Hz simulation ticks (50ms) + smooth 60+ Hz interpolated rendering
-      activeMatch.simAccum += dt;
-      const fixedDt = 0.05;
-      while (activeMatch.simAccum >= fixedDt) {
-        activeMatch.simAccum -= fixedDt;
-        const input = activeMatch.hud.sampleInput();
-        activeMatch.sim.setPlayerInput(activeMatch.localHeroId, input);
-        const snap = activeMatch.sim.step(fixedDt);
-        activeMatch.latestSnapshot = snap;
-        if (snap.events.length > 0) {
-          activeMatch.renderer.ingestEvents(snap.events, activeMatch.localHeroId);
-          activeMatch.hud.handleEvents(snap.events, activeMatch.localHeroId);
-        }
-      }
-    } else if (activeMatch.mode === 'lan') {
-      // Send player inputs to LAN server at 20 Hz (or immediately on skill cast)
-      activeMatch.netSendAccum += dt;
-      if (activeMatch.netSendAccum >= 0.05) {
-        activeMatch.netSendAccum = 0;
-        const input = activeMatch.hud.sampleInput();
-        lanClient.sendInput(input);
+    // Run 20 Hz simulation ticks scaled by user-chosen match speed (1x / 1.5x / 2x)
+    activeMatch.simAccum += dt * activeMatch.simSpeed;
+    const fixedDt = 0.05;
+    let steps = 0;
+    while (activeMatch.simAccum >= fixedDt && steps < 4) {
+      activeMatch.simAccum -= fixedDt;
+      steps++;
+      const snap = activeMatch.sim.step(fixedDt);
+      activeMatch.latestSnapshot = snap;
+      if (snap.events.length > 0) {
+        activeMatch.renderer.ingestEvents(snap.events);
+        activeMatch.hud.handleEvents(snap.events);
       }
     }
 
-    if (activeMatch.latestSnapshot) {
-      const snap = activeMatch.latestSnapshot;
-      activeMatch.renderer.render(snap, activeMatch.localHeroId, dt, activeMatch.elapsed);
-      const pingStr = activeMatch.mode === 'lan' ? `${lanClient.pingMs}ms 局域网` : '本地人机';
-      activeMatch.hud.update(snap, activeMatch.localHeroId, dt, pingStr);
+    const snap = activeMatch.latestSnapshot;
+    activeMatch.renderer.render(snap, 'red_0', dt, activeMatch.elapsed);
+    activeMatch.hud.update(snap, 'red_0', dt, 'AI战略指挥');
 
-      if (snap.phase === 'ended' && !activeMatch.endedHandled) {
-        activeMatch.endedHandled = true;
-        const finalSnap = snap;
-        const heroId = activeMatch.localHeroId;
-        setTimeout(() => {
-          stopActiveMatch();
-          soundEngine.startBgm('lobby');
-          lobbyUI?.showPostMatch(finalSnap, heroId);
-        }, 2800);
-      }
+    if (snap.phase === 'ended' && !activeMatch.endedHandled) {
+      activeMatch.endedHandled = true;
+      const finalSnap = snap;
+      setTimeout(() => {
+        stopActiveMatch();
+        soundEngine.startBgm('lobby');
+        lobbyUI?.showPostMatch(finalSnap);
+      }, 2800);
     }
   };
 
   activeMatch.rafId = requestAnimationFrame(loop);
 }
 
-function startSoloMatch(cfg: {
-  playerName: string;
-  heroId: HeroId;
-  summonerSkill: SummonerSkillId;
-  difficulty: AiDifficulty;
-  team: Team;
-}): void {
-  const slots = createSoloMatchSlots(cfg.playerName, cfg.heroId, cfg.summonerSkill, cfg.team);
-  const sim = new GameSimulation({ difficulty: cfg.difficulty, slots });
-  const playerSlot = slots.find((s) => s.playerId === 'local_player')!;
-  const localHeroId = `${playerSlot.team}_${playerSlot.slotIndex}`;
-  mountMatchScene('solo', sim, localHeroId, cfg.team);
-}
-
-// Wire LAN Client Events
-lanClient.setCallbacks({
-  onConnected: (playerId, info) => {
-    lobbyUI?.updateLanState({ connected: true, playerId, serverInfo: info, error: '' });
-  },
-  onServerInfo: (info) => {
-    lobbyUI?.updateLanState({ serverInfo: info });
-  },
-  onRoomUpdate: (room) => {
-    if (!activeMatch) {
-      lobbyUI?.updateLanState({ room, error: '' });
-    }
-  },
-  onMatchStart: (localHeroId, localTeam) => {
-    mountMatchScene('lan', null, localHeroId, localTeam);
-  },
-  onSnapshot: (snap) => {
-    if (!activeMatch || activeMatch.mode !== 'lan') return;
-    activeMatch.latestSnapshot = snap;
-    if (snap.events.length > 0) {
-      activeMatch.renderer.ingestEvents(snap.events, activeMatch.localHeroId);
-      activeMatch.hud.handleEvents(snap.events, activeMatch.localHeroId);
-    }
-  },
-  onError: (msg) => {
-    lobbyUI?.updateLanState({ error: msg });
-  },
-  onDisconnected: () => {
-    lobbyUI?.updateLanState({ connected: false, room: null });
-  },
-});
-
-// Boot the Game!
-showLobby('home');
+showLobby();

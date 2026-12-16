@@ -245,7 +245,61 @@ const MIME: Record<string, string> = {
 
 const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
   const urlPath = (req.url || '/').split('?')[0];
+
+  // Transparent CORS-free LLM proxy for DeepSeek V4.1 Flash / MiniMax M3.1!
+  if (urlPath === '/api/llm/command' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 512 * 1024) req.destroy();
+    });
+    req.on('end', async () => {
+      try {
+        const { targetUrl, apiKey, model, messages } = JSON.parse(body || '{}');
+        if (!targetUrl || !apiKey || !model) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: '缺少 targetUrl / apiKey / model 参数' }));
+          return;
+        }
+        const upstream = await fetch(targetUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            messages,
+            temperature: 0.2,
+            max_tokens: 512,
+          }),
+        });
+        const text = await upstream.text();
+        if (!upstream.ok) {
+          res.writeHead(upstream.status, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: `上游模型错误(${upstream.status}): ${text.slice(0, 200)}` }));
+          return;
+        }
+        const json = JSON.parse(text);
+        const content = json?.choices?.[0]?.message?.content || '';
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ content, raw: json }));
+      } catch (err) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+      }
+    });
+    return;
+  }
 
   if (urlPath === '/api/info') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });

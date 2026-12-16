@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   BLUE_CRYSTAL,
   BLUE_FOUNTAIN,
-  LANE_WAYPOINTS_BLUE,
+  LANE_WAYPOINTS_RED,
   MAP_SIZE,
   MONSTER_BLUEPRINTS,
   RED_CRYSTAL,
@@ -143,9 +143,9 @@ export function createCanyonGroundTexture(): THREE.CanvasTexture {
     ctx.restore();
   };
 
-  drawLanePath(LANE_WAYPOINTS_BLUE.top);
-  drawLanePath(LANE_WAYPOINTS_BLUE.mid);
-  drawLanePath(LANE_WAYPOINTS_BLUE.bot);
+  drawLanePath(LANE_WAYPOINTS_RED.top);
+  drawLanePath(LANE_WAYPOINTS_RED.mid);
+  drawLanePath(LANE_WAYPOINTS_RED.bot);
 
   // Subtle paved stone slabs texture along roads
   for (let i = 0; i < 2200; i++) {
@@ -247,8 +247,8 @@ export function createCanyonGroundTexture(): THREE.CanvasTexture {
     ctx.stroke();
   };
 
+  drawBasePlaza(RED_CRYSTAL, RED_FOUNTAIN, '#f43f5e', '#fbbf24', '#d1beb7');
   drawBasePlaza(BLUE_CRYSTAL, BLUE_FOUNTAIN, '#38bdf8', '#fbbf24', '#bccad6');
-  drawBasePlaza(RED_CRYSTAL, RED_FOUNTAIN, '#f43f5e', '#f59e0b', '#c4b4b0');
 
   // Mid-lane center medallion at (80, 80)
   const midC = toCanvas(80, S);
