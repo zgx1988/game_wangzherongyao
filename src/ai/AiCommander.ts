@@ -65,9 +65,10 @@ export interface AiCommanderConfig {
 }
 
 export interface AiCommandResult {
+  summary: string;
   reply: string;
   orders: TacticalOrderInput[];
-  source: string; // e.g. 'DeepSeek V4.1 Flash' | 'MiniMax M3.1' | '本地引擎'
+  source: string;
   latencyMs: number;
   error?: string;
 }
@@ -187,7 +188,10 @@ export class AiCommander {
       .join(', ');
 
     return `你是《荣耀峡谷 3v3》红方总指挥官的AI战术副官。红方位于地图最下方(左下)，蓝方位于地图最上方(右上)。
-用户通过语音或文字下达战略指令，你要精准解析用户意图，将指令转化为结构化JSON下发给红方1号、2号、3号英雄执行。
+用户通过实时语音识别下达战略指令：
+1. 可能存在少量中文同音错别字（如“中陆”->中路、“抱菌”->暴君、“推他”->推塔、“集货”->集火、“一好”->1号），请结合上下文智能纠错；
+2. 用户说话可能比较啰嗦（包含口语填充词、重复、犹豫或大段铺垫），请自动提炼核心作战意图，不要被废话干扰！
+3. 必须在 JSON 中给出精炼的 "summary"（用12字以内高度概括用户的核心战术意图）和简短帅气的 "reply"（20字以内）。
 
 【我方红队3名英雄】
 ${redHeroes}
@@ -217,7 +221,8 @@ ${spots}
 
 【严格输出格式】只输出合法 JSON 对象，不要包含多余解释文字：
 {
-  "reply": "简短帅气的战地副官中文回复（30字以内）",
+  "summary": "红1红2经蓝中3塔集火蓝3",
+  "reply": "收到！红1、红2立刻包抄蓝中3塔集火蓝3！",
   "orders": [
     {
       "heroIndex": 1,
@@ -247,8 +252,10 @@ ${spots}
       ? cleanBase
       : `${cleanBase}/chat/completions`;
 
-    // 1. Try local Node server proxy first (eliminates browser CORS issues!)
-    const canUseProxy = typeof location !== 'undefined' && location.protocol.startsWith('http');
+    // 1. Try local Node server proxy ONLY when running on web server (not Capacitor APK)
+    const isCapacitor = typeof (window as any)?.Capacitor !== 'undefined';
+    const canUseProxy =
+      !isCapacitor && typeof location !== 'undefined' && location.protocol.startsWith('http');
     if (canUseProxy) {
       try {
         const proxyRes = await fetch('/api/llm/command', {
@@ -256,24 +263,22 @@ ${spots}
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ targetUrl, apiKey, model, messages }),
         });
-        if (proxyRes.ok) {
+        const ct = proxyRes.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
           const data = await proxyRes.json();
-          if (data.content) return data.content;
-          if (data.error) throw new Error(data.error);
-        } else if (proxyRes.status !== 404) {
-          const errJson = await proxyRes.json().catch(() => ({}));
-          throw new Error(errJson.error || `HTTP ${proxyRes.status}`);
+          if (proxyRes.ok && data.content) return data.content;
+          throw new Error(data.error || `HTTP ${proxyRes.status}`);
         }
+        // If server returned HTML (e.g. static SPA fallback), fall through to direct fetch!
       } catch (err) {
-        // Only fall through to direct fetch if proxy route doesn't exist (e.g. standalone APK)
         const msg = err instanceof Error ? err.message : String(err);
-        if (!msg.includes('Failed to fetch') && !msg.includes('404')) {
+        if (!msg.includes('Failed to fetch') && !msg.includes('404') && !msg.includes('JSON')) {
           throw err;
         }
       }
     }
 
-    // 2. Direct browser/APK fetch fallback
+    // 2. Direct fetch (works natively via CapacitorHttp on Android APK without CORS!)
     const directRes = await fetch(targetUrl, {
       method: 'POST',
       headers: {
@@ -287,11 +292,16 @@ ${spots}
         max_tokens: 512,
       }),
     });
+    const rawText = await directRes.text();
     if (!directRes.ok) {
-      const txt = await directRes.text().catch(() => '');
-      throw new Error(`API 请求失败 (${directRes.status}): ${txt.slice(0, 140)}`);
+      throw new Error(`API 请求失败 (${directRes.status}): ${rawText.slice(0, 140)}`);
     }
-    const json = await directRes.json();
+    let json: any;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      throw new Error(`模型返回非 JSON 响应: ${rawText.slice(0, 100)}`);
+    }
     const content = json?.choices?.[0]?.message?.content;
     if (!content) throw new Error('模型返回内容为空');
     return content;
@@ -322,16 +332,58 @@ ${spots}
     }
   }
 
+  public normalizeVoiceText(raw: string): string {
+    return raw
+      .trim()
+      .replace(/\[unk\]/gi, '')
+      .replace(/(?:一好|一毫|亿号|移号|已号|衣号)/g, '1号')
+      .replace(/(?:二好|儿号|而号|耳号|贰号)/g, '2号')
+      .replace(/(?:三好|散号|山号|伞号|叁号)/g, '3号')
+      .replace(/应熊|迎熊|英兄|英熊/g, '英雄')
+      .replace(/中陆|重路|终路|忠路|中鹿/g, '中路')
+      .replace(/上陆|尚路|伤路/g, '上路')
+      .replace(/下陆|夏路|吓路/g, '下路')
+      .replace(/([123一二三])号?[他她塌踏]/g, '$1号塔')
+      .replace(/推[他她塌]|退塔/g, '推塔')
+      .replace(/拆[他她塌]/g, '拆塔')
+      .replace(/守[他她塌]/g, '守塔')
+      .replace(/抱菌|报均|爆军|暴军|保军|宝骏|包军|抱君|暴菌/g, '暴君')
+      .replace(/朱宰|主在|猪宰|住宰|竹宰|主载/g, '主宰')
+      .replace(/大乖|大拐|达怪/g, '大怪')
+      .replace(/公鸡|攻机|功击|工击/g, '攻击')
+      .replace(/集货|极火|急火|击活|极活/g, '集火')
+      .replace(/灰尘|回尘|回程|会城|毁城|回成/g, '回城')
+      .replace(/大爷|打夜|打也|大野/g, '打野')
+      .replace(/埋服|买服|卖服|脉伏|麦伏/g, '埋伏')
+      .replace(/草从|操从|吵丛|槽丛|草虫/g, '草丛')
+      .replace(/水精|谁晶|水京/g, '水晶')
+      .replace(/偷西|偷习|投袭/g, '偷袭')
+      .replace(/回房|会防|回放/g, '回防')
+      .replace(/全园|全原|全员|劝员/g, '全员')
+      .replace(/兰方|拦方/g, '蓝方')
+      .replace(/洪方|宏方/g, '红方')
+      .replace(/自由发辉|自由发灰/g, '自由发挥');
+  }
+
+  public stripVerboseFiller(text: string): string {
+    return text
+      .replace(/(?:那个叫什么来着|就是说|怎么说呢|我觉得吧|麻烦你|赶快去|赶紧去|快点去|帮我一下|拜托了|那什么)/g, '')
+      .replace(/(?:那个|这个|就是|然后|好像|大概|应该|赶紧|赶快|快点|现在|马上去|立刻去|帮我|请问|啊|呀|呢|吧|呃|嗯|哦|嘛|啦|哈)+/g, ' ')
+      .replace(/\s+/g, '')
+      .trim();
+  }
+
   public async processCommand(userText: string, snap: WorldSnapshot): Promise<AiCommandResult> {
     const t0 = performance.now();
-    const text = userText.trim();
-    if (!text) {
-      return { reply: '请输入或说出你的战术指令。', orders: [], source: '系统', latencyMs: 0 };
+    const normalized = this.normalizeVoiceText(userText);
+    const conciseText = this.stripVerboseFiller(normalized) || normalized;
+    if (!conciseText) {
+      return { summary: '', reply: '未听清有效指令，请重试。', orders: [], source: '系统', latencyMs: 0 };
     }
 
     const useLocalOnly = this.config.provider === 'local' || !this.getActiveApiKey();
     if (useLocalOnly) {
-      const localRes = this.parseLocalCommand(text, snap);
+      const localRes = this.parseLocalCommand(conciseText, snap);
       return {
         ...localRes,
         source: this.config.provider === 'local' ? '内置本地引擎' : '本地引擎(未配置Key)',
@@ -354,7 +406,7 @@ ${spots}
         this.getActiveModel(),
         [
           { role: 'system', content: sys },
-          { role: 'user', content: text },
+          { role: 'user', content: normalized },
         ]
       );
 
@@ -371,7 +423,13 @@ ${spots}
           }))
           .filter((o: TacticalOrderInput) => o.heroIndex >= 1 && o.heroIndex <= 3);
 
+        const summary =
+          parsed.summary ||
+          cleanOrders.map((o) => `红${o.heroIndex}${o.summary || o.action}`).join('，') ||
+          conciseText.slice(0, 18);
+
         return {
+          summary,
           reply: parsed.reply || '战术指令已下达！',
           orders: cleanOrders,
           source: providerLabel,
@@ -381,11 +439,11 @@ ${spots}
       throw new Error('模型输出无法解析为标准战术JSON');
     } catch (err) {
       // Seamless fallback to local Chinese parser so battle never stalls!
-      const fallback = this.parseLocalCommand(text, snap);
+      const fallback = this.parseLocalCommand(conciseText, snap);
       const errMsg = err instanceof Error ? err.message : String(err);
       return {
         ...fallback,
-        reply: `${fallback.reply}（API降级为本地解析）`,
+        reply: `${fallback.reply}（API降级本地解析）`,
         source: '本地兜底引擎',
         latencyMs: Math.round(performance.now() - t0),
         error: errMsg,
@@ -393,7 +451,7 @@ ${spots}
     }
   }
 
-  private extractJsonPayload(raw: string): { reply?: string; orders?: any[] } | null {
+  private extractJsonPayload(raw: string): { summary?: string; reply?: string; orders?: any[] } | null {
     // Strip <think>...</think> reasoning blocks if present
     const stripped = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
     const first = stripped.indexOf('{');
@@ -407,7 +465,10 @@ ${spots}
   }
 
   // Smart built-in Chinese NLP tactical parser (works offline with 0 API key!)
-  public parseLocalCommand(text: string, snap: WorldSnapshot): { reply: string; orders: TacticalOrderInput[] } {
+  public parseLocalCommand(
+    text: string,
+    snap: WorldSnapshot
+  ): { summary: string; reply: string; orders: TacticalOrderInput[] } {
     const norm = text
       .replace(/一号/g, '1号')
       .replace(/二号/g, '2号')
@@ -446,6 +507,7 @@ ${spots}
     // 2. Check cancel / autonomous
     if (/取消|自由|自主|解除|算了|自己打/.test(norm)) {
       return {
+        summary: `红${targetHeroes.join('、')}恢复自主作战`,
         reply: `收到！红${targetHeroes.join('、红')}已恢复自主作战。`,
         orders: targetHeroes.map((heroIndex) => ({ heroIndex, action: 'auto' })),
       };
@@ -589,9 +651,10 @@ ${spots}
     });
 
     const heroNames = targetHeroes.map((n) => `红${n}`).join('、');
-    const summary = orders[0]?.summary || '执行战术行动';
+    const coreAction = orders[0]?.summary || '执行战术行动';
     return {
-      reply: `收到指挥官！已调度 ${heroNames}：${summary}，路线已标注！`,
+      summary: `${heroNames}：${coreAction}`,
+      reply: `收到！已调度 ${heroNames}：${coreAction}`,
       orders,
     };
   }

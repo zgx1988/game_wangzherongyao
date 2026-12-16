@@ -1,10 +1,15 @@
 {
   "appId": "com.honorofglory.moba5v5",
-  "appName": "荣耀峡谷5v5",
+  "appName": "荣耀峡谷3v3",
   "webDir": "dist",
   "server": {
     "androidScheme": "http",
     "cleartext": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
   },
   "android": {
     "allowMixedContent": true,

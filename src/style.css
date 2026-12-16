@@ -2840,3 +2840,224 @@ select {
   background: rgba(30, 41, 59, 0.75);
   color: #94a3b8;
 }
+
+
+/* ==================== MOBILE / ANDROID APK LANDSCAPE POLISH ==================== */
+@media (max-width: 960px), (max-height: 520px) {
+  .lobby-header {
+    padding: 8px 14px;
+  }
+  .brand-title {
+    font-size: 18px;
+  }
+  .brand-sub {
+    font-size: 9.5px;
+    letter-spacing: 1px;
+  }
+  .commander-home-grid {
+    grid-template-columns: 1fr 1fr;
+    padding: 10px 14px;
+    gap: 12px;
+  }
+  .preview-3d-box {
+    min-height: 150px;
+  }
+  .hud-minimap-wrap {
+    top: 6px;
+    left: 6px;
+    padding: 3px;
+  }
+  .hud-minimap {
+    width: 112px;
+    height: 112px;
+  }
+  .hud-topbar.commander-topbar {
+    top: 6px;
+    padding: 4px 14px;
+    gap: 12px;
+  }
+  .hud-topright-stack {
+    top: 6px;
+    right: 8px;
+  }
+  .hud-tool-btn {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+  .enemy-mini-bar {
+    display: none;
+  }
+  .red-squad-dock {
+    bottom: 8px;
+    left: 8px;
+  }
+  .red-squad-cards {
+    flex-direction: row;
+    gap: 5px;
+  }
+  .squad-card {
+    width: 140px;
+    padding: 6px 7px;
+  }
+  .ai-orb-anchor {
+    bottom: 10px;
+    right: 10px;
+  }
+  .ai-orb-btn {
+    width: 64px;
+    height: 64px;
+  }
+  .orb-core {
+    width: 56px;
+    height: 56px;
+  }
+  .ai-drawer {
+    width: 320px;
+    max-height: calc(100vh - 80px);
+  }
+  .ai-log {
+    height: 120px;
+  }
+  .hud-pc-hint.commander-hint {
+    display: none;
+  }
+}
+
+
+/* ==================== COMPACT MINI HERO PILLS & VOICE TOAST ==================== */
+.red-squad-dock.compact-dock {
+  bottom: 8px;
+  left: 8px;
+  gap: 3px;
+}
+
+.squad-dock-mini-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dock-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #fecdd3;
+  text-shadow: 0 1px 3px #000;
+}
+
+.red-squad-cards.compact-cards {
+  display: flex;
+  flex-direction: row;
+  gap: 5px;
+}
+
+.mini-hero-pill {
+  width: 112px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  border: 1.5px solid;
+  background: rgba(6, 11, 22, 0.78);
+  backdrop-filter: blur(4px);
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+
+.mini-hero-pill:hover,
+.mini-hero-pill.focused {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 14px rgba(250, 204, 21, 0.45);
+}
+
+.mini-hero-pill.dead {
+  opacity: 0.45;
+}
+
+.mhp-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mhp-num {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #090d18;
+  font-size: 9.5px;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+
+.mhp-name {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mhp-btn {
+  padding: 0 4px;
+  height: 16px;
+  border-radius: 4px;
+  border: 1px solid #38bdf8;
+  background: rgba(14, 116, 144, 0.55);
+  color: #e0f2fe;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mhp-btn.cd {
+  border-color: rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.8);
+  color: #94a3b8;
+}
+
+.mhp-btn.cancel {
+  border-color: #fb7185;
+  background: rgba(225, 29, 72, 0.65);
+  color: #fff;
+}
+
+.mhp-bar {
+  height: 4px;
+  border-radius: 3px;
+  background: #1e293b;
+  margin-top: 4px;
+  overflow: hidden;
+}
+
+.mhp-bar div {
+  height: 100%;
+  background: linear-gradient(90deg, #dc2626, #fb7185);
+  transition: width 0.15s;
+}
+
+.ai-voice-toast {
+  max-width: 310px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.65);
+  background: rgba(8, 14, 28, 0.88);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+@media (max-width: 960px), (max-height: 520px) {
+  .mini-hero-pill {
+    width: 94px;
+    padding: 3px 5px;
+  }
+  .mhp-name {
+    font-size: 10px;
+  }
+}
